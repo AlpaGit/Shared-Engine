@@ -662,6 +662,9 @@ bool ParseProfileJson(std::string_view profileJsonText, RuntimeProfile& outProfi
         sc.operation = static_cast<std::uint32_t>(opV->intVal);
         sc.filterReturn = frV->boolVal;
         sc.entityFlags = efV->boolVal;
+        if (sc.operation == 210u || sc.name == "file_check_version_dll") {
+            continue; // FileCheck interception is intentionally disabled.
+        }
         p.scoped.push_back(std::move(sc));
     }
 

@@ -93,7 +93,7 @@ def _lock_work_directory(build_dir: Path):
         yield
 
 
-def build_loading_resource(vcvars: Path, build_dir: Path) -> tuple[Path, Path]:
+def build_loading_resource(vcvars: Path, build_dir: Path, migrator_exe: Path | None = None) -> tuple[Path, Path]:
     msbuild = vcvars.parents[3] / "MSBuild/Current/Bin/amd64/MSBuild.exe"
     loading_dir = STANDALONE_DIR / "loading"
     project = loading_dir / "SharedLoading.csproj"
@@ -111,22 +111,28 @@ def build_loading_resource(vcvars: Path, build_dir: Path) -> tuple[Path, Path]:
     executable = output / "SharedLoading.exe"
     header = loading_dir / "startup_loading_resource.h"
     script = build_dir / "startup-loading.rc"
-    script.write_text(
-        f'#pragma code_page(65001)\n#include "{header.as_posix()}"\n'
-        f'SHARED_LOADING_RESOURCE RCDATA "{executable.as_posix()}"\n',
-        encoding="utf-8",
-    )
+    rc_lines = [
+        "#pragma code_page(65001)",
+        f'#include "{header.as_posix()}"',
+        f'SHARED_LOADING_RESOURCE RCDATA "{executable.as_posix()}"',
+    ]
+    if migrator_exe is not None:
+        resolved = migrator_exe.resolve()
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Migrator introuvable pour inclusion RCDATA : {resolved}")
+        rc_lines.append(f'SHARED_MIGRATOR_RESOURCE RCDATA "{resolved.as_posix()}"')
+    script.write_text("\n".join(rc_lines) + "\n", encoding="utf-8")
     return script, script.with_suffix(".res")
 
 
-def build_universal_dll(output_dir: Path, build_dir: Path) -> Path:
+def build_universal_dll(output_dir: Path, build_dir: Path, migrator_exe: Path | None = None) -> Path:
     vcvars = resolve_vcvars64()
     output_dir = output_dir.resolve()
     build_dir = build_dir.resolve()
     with _lock_work_directory(build_dir):
         generated = build_dir / "generated"
         core_revision = write_core_build_header(generated)
-        resource_script, loading_resource = build_loading_resource(vcvars, build_dir)
+        resource_script, loading_resource = build_loading_resource(vcvars, build_dir, migrator_exe=migrator_exe)
         output_dir.mkdir(parents=True, exist_ok=True)
 
         sources = " ".join(f'"{src}"' for src in (CORE_SOURCES + UNIVERSAL_STANDALONE_SOURCES))
@@ -165,9 +171,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=PROJECT_DIR / "dist", help="Dossier de sortie pour version.dll.")
     parser.add_argument("--work", type=Path, default=PROJECT_DIR / "obj", help="Dossier temporaire MSVC.")
+    parser.add_argument("--migrator", type=Path, default=None, help="Chemin vers shared-engine-migrator.exe à embarquer dans version.dll.")
     args = parser.parse_args(argv)
 
-    dll = build_universal_dll(args.out, args.work)
+    dll = build_universal_dll(args.out, args.work, migrator_exe=args.migrator)
     sha = hashlib.sha256(dll.read_bytes()).hexdigest()
     print(f"version.dll universel compilé : {dll} (sha256={sha})")
     return 0

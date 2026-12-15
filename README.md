@@ -15,6 +15,19 @@ Shared Engine vise à réduire l’empreinte **mémoire, CPU et GPU** quand vous
 > L’extension modifie le fonctionnement du client en mémoire. [Ankama interdit les clients modifiés](https://support.ankama.com/hc/fr/articles/201376953-Reconna%C3%AEtre-le-phishing-et-s-en-prot%C3%A9ger) ; son utilisation se fait à vos risques et peut exposer votre compte à une [sanction](https://support.ankama.com/hc/fr/articles/203883193-Les-diff%C3%A9rents-types-de-sanction).
 > Le logiciel est fourni « en l’état », sans aucune garantie : les auteurs et contributeurs déclinent toute responsabilité en cas de sanction, dysfonctionnement, perte de données ou tout autre dommage lié à son utilisation.
 
+## Installation clé en main (Windows x64)
+
+1. Téléchargez la dernière version dans les [Releases GitHub](https://github.com/AlpaGit/Shared-Engine/releases/latest).
+2. **Option 1 (1 clic)** : extrayez `Shared-Engine-win64.zip`, fermez Dofus et double-cliquez sur `Install-SharedEngine.bat`.
+3. **Option 2 (fichier unique)** : copiez simplement **`version.dll`** dans le dossier d’installation de Dofus 3 (à côté de `Dofus.exe`).
+4. Lancez vos comptes normalement via Ankama Launcher.
+
+> [!NOTE]
+> **Mises à jour Dofus automatiques et transparence :**
+> - `version.dll` est compilé sans offsets figés et embarque son propre moteur d’adaptation. Après une mise à jour de DOFUS 3, il régénère et vérifie automatiquement `symbols.json` et `profile.json` à la volée dans `%LOCALAPPDATA%\DofusSharedEngine\profiles\` (une petite fenêtre de progression apparaît une seule fois), puis les lancements suivants sont instantanés.
+> - Ce fork **retire complètement** le hook `FileCheck` : aucune interception n’est effectuée sur les contrôles de fichiers du client.
+> - Pour désinstaller proprement, double-cliquez sur `Uninstall-SharedEngine.bat` ou supprimez `version.dll`.
+
 ## Bêta ouverte
 
 La bêta sert à évaluer la **stabilité** et la **compatibilité** sur des machines variées. Les gains de mémoire, de CPU/GPU et de fluidité restent à mesurer pour chaque configuration. Une mise à jour de DOFUS peut rendre l’extension incompatible.

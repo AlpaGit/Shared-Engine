@@ -79,7 +79,6 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(WIN32 AND MSVC)
-    add_shared_test(file_check file_check_tests.cpp ../core/runtime/file_check.cpp)
     add_shared_test(native_exception native_exception_tests.cpp ../core/runtime/native_exception.cpp)
     add_shared_test(view_diagnostics view_diagnostics_tests.cpp ../core/runtime/view_diagnostics.cpp)
     target_compile_definitions(view_diagnostics PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
@@ -172,7 +171,7 @@ if(WIN32 AND MSVC)
         presentation/view_api presentation/view_state presentation/frame_rate_policy
         presentation/window_reveal presentation/window_occlusion presentation/window_visibility
         presentation/renderers/dib_buffers
-        runtime/file_check runtime/journal runtime/runtime_state runtime/native_exception session_abi windows_api
+        runtime/journal runtime/runtime_state runtime/native_exception session_abi windows_api
         sessions/layer_state sessions/options_state sessions/session_cleanup_policy sessions/session_state sessions/ui_state sessions/view_bindings
         presentation/render_target presentation/view_composition presentation/view_target world/map_state world/world_state
         world/scene_layers world/urp_camera_fields)

@@ -7,14 +7,18 @@
 #include "runtime/runtime_state.h"
 #include "session_abi.h"
 #include "standalone/bootstrap/runtime_patch_assembler.h"
+#include "standalone/loading/startup_loading_resource.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <bcrypt.h>
 #include <climits>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -135,17 +139,254 @@ bool TryLoadVerifiedBundle(
     return true;
 }
 
-bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDir) {
-    std::wstring migratorPath;
-    const std::wstring modDir = GetModuleDir();
-    const std::array<std::wstring, 2> candidates{
-        modDir.empty() ? L"" : (modDir + L"\\shared-engine-migrator.exe"),
-        dofusDir + L"\\shared-engine-migrator.exe",
-    };
-    for (const auto& cand : candidates) {
-        if (!cand.empty() && GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            migratorPath = cand;
+void EnsureDirectoryTree(const std::wstring& path) {
+    if (path.empty()) return;
+    std::size_t pos = 0;
+    if (path.size() >= 2 && path[1] == L':') pos = 3;
+    while (pos < path.size()) {
+        const std::size_t sep = path.find_first_of(L"\\/", pos);
+        const std::wstring sub = (sep == std::wstring::npos) ? path : path.substr(0, sep);
+        if (!sub.empty()) {
+            CreateDirectoryW(sub.c_str(), nullptr);
+        }
+        if (sep == std::wstring::npos) break;
+        pos = sep + 1;
+    }
+}
+
+std::wstring GetLocalBaseDir() {
+    wchar_t localApp[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    return std::wstring(localApp) + L"\\DofusSharedEngine";
+}
+
+std::wstring ExtractEmbeddedMigrator() {
+    const HMODULE selfMod = reinterpret_cast<HMODULE>(moduleHandle);
+    const HRSRC res = FindResourceW(selfMod, MAKEINTRESOURCEW(SHARED_MIGRATOR_RESOURCE), RT_RCDATA);
+    if (!res) return L"";
+    const DWORD size = SizeofResource(selfMod, res);
+    if (!size) return L"";
+    const HGLOBAL hData = LoadResource(selfMod, res);
+    if (!hData) return L"";
+    const auto* bytes = static_cast<const std::uint8_t*>(LockResource(hData));
+    if (!bytes) return L"";
+
+    const std::wstring baseDir = GetLocalBaseDir();
+    if (baseDir.empty()) return L"";
+    const std::wstring binDir = baseDir + L"\\bin";
+    EnsureDirectoryTree(binDir);
+
+    // Key cached binary filename by embedded resource size + FNV-1a digest so updates overwrite cleanly.
+    std::uint64_t fnv = 14695981039346656037ull;
+    for (DWORD i = 0; i < size; ++i) {
+        fnv ^= bytes[i];
+        fnv *= 1099511628211ull;
+    }
+    wchar_t nameBuf[96]{};
+    _snwprintf_s(nameBuf, std::size(nameBuf), _TRUNCATE, L"\\shared-engine-migrator-%016llx.exe",
+                 static_cast<unsigned long long>(fnv));
+    const std::wstring target = binDir + nameBuf;
+
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &attrs)
+        && (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+        && attrs.nFileSizeHigh == 0 && attrs.nFileSizeLow == size) {
+        return target;
+    }
+
+    const std::wstring tmpPath = target + L".tmp";
+    const HANDLE out = CreateFileW(tmpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return L"";
+
+    DWORD writtenTotal = 0;
+    bool ok = true;
+    while (writtenTotal < size) {
+        DWORD chunk = 0;
+        if (!WriteFile(out, bytes + writtenTotal, size - writtenTotal, &chunk, nullptr) || chunk == 0) {
+            ok = false;
             break;
+        }
+        writtenTotal += chunk;
+    }
+    CloseHandle(out);
+    if (!ok) {
+        DeleteFileW(tmpPath.c_str());
+        return L"";
+    }
+    if (!MoveFileExW(tmpPath.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        // Another instance may have extracted it concurrently; accept if final file matches size.
+        DeleteFileW(tmpPath.c_str());
+        if (GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &attrs)
+            && attrs.nFileSizeHigh == 0 && attrs.nFileSizeLow == size) {
+            return target;
+        }
+        return L"";
+    }
+    return target;
+}
+
+class MigrationProgressDialog {
+public:
+    MigrationProgressDialog() {
+        thread_ = std::thread([this]() { RunUi(); });
+    }
+
+    ~MigrationProgressDialog() {
+        stop_.store(true, std::memory_order_release);
+        const HWND w = hwnd_.load(std::memory_order_acquire);
+        if (w) PostMessageW(w, WM_CLOSE, 0, 0);
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<MigrationProgressDialog*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        switch (msg) {
+        case WM_CREATE: {
+            const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lp);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            SetTimer(hwnd, 1, 30, nullptr);
+            return 0;
+        }
+        case WM_TIMER:
+            if (self) {
+                self->tick_ = (self->tick_ + 6) % 360;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+
+            HBRUSH bg = CreateSolidBrush(RGB(24, 26, 32));
+            FillRect(dc, &rc, bg);
+            DeleteObject(bg);
+
+            HBRUSH border = CreateSolidBrush(RGB(68, 76, 92));
+            FrameRect(dc, &rc, border);
+            DeleteObject(border);
+
+            SetBkMode(dc, TRANSPARENT);
+            HFONT titleFont = CreateFontW(-16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                          CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HFONT bodyFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                         CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ oldFont = SelectObject(dc, titleFont);
+            SetTextColor(dc, RGB(240, 244, 248));
+            RECT titleRc{20, 14, rc.right - 20, 36};
+            DrawTextW(dc, L"Shared-Engine", -1, &titleRc, DT_LEFT | DT_SINGLELINE);
+
+            SelectObject(dc, bodyFont);
+            SetTextColor(dc, RGB(175, 184, 198));
+            RECT subRc{20, 38, rc.right - 20, 58};
+            DrawTextW(dc, L"Adaptation automatique à Dofus en cours (une seule fois)...", -1,
+                      &subRc, DT_LEFT | DT_SINGLELINE);
+
+            RECT track{20, 68, rc.right - 20, 76};
+            HBRUSH trackBrush = CreateSolidBrush(RGB(44, 48, 58));
+            FillRect(dc, &track, trackBrush);
+            DeleteObject(trackBrush);
+
+            const int trackW = track.right - track.left;
+            const int barW = 96;
+            const int span = trackW + barW;
+            const int pos = self ? (self->tick_ * span) / 360 : 0;
+            RECT bar{
+                (std::max)(track.left, track.left + pos - barW),
+                track.top,
+                (std::min)(track.right, track.left + pos),
+                track.bottom,
+            };
+            if (bar.right > bar.left) {
+                HBRUSH accent = CreateSolidBrush(RGB(118, 194, 72));
+                FillRect(dc, &bar, accent);
+                DeleteObject(accent);
+            }
+
+            SelectObject(dc, oldFont);
+            DeleteObject(titleFont);
+            DeleteObject(bodyFont);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            KillTimer(hwnd, 1);
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    }
+
+    void RunUi() {
+        static constexpr wchar_t kClassName[] = L"DofusSharedEngineMigrationProgress";
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = &WndProc;
+        wc.hInstance = reinterpret_cast<HINSTANCE>(moduleHandle);
+        wc.lpszClassName = kClassName;
+        wc.hCursor = LoadCursorW(nullptr, IDC_WAIT);
+        RegisterClassW(&wc);
+
+        constexpr int kWidth = 420;
+        constexpr int kHeight = 96;
+        const int x = (GetSystemMetrics(SM_CXSCREEN) - kWidth) / 2;
+        const int y = (GetSystemMetrics(SM_CYSCREEN) - kHeight) / 2;
+
+        HWND w = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            kClassName,
+            L"Shared-Engine",
+            WS_POPUP,
+            x, y, kWidth, kHeight,
+            nullptr, nullptr, wc.hInstance, this);
+        if (!w) return;
+        hwnd_.store(w, std::memory_order_release);
+        if (stop_.load(std::memory_order_acquire)) {
+            DestroyWindow(w);
+            return;
+        }
+        ShowWindow(w, SW_SHOWNOACTIVATE);
+        UpdateWindow(w);
+
+        MSG msg{};
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        hwnd_.store(nullptr, std::memory_order_release);
+    }
+
+    std::atomic<bool> stop_{false};
+    std::atomic<HWND> hwnd_{nullptr};
+    int tick_ = 0;
+    std::thread thread_;
+};
+
+bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDir) {
+    // 1. Prefer embedded single-file migrator resource inside version.dll.
+    std::wstring migratorPath = ExtractEmbeddedMigrator();
+
+    // 2. Fallback: external shared-engine-migrator.exe next to version.dll or Dofus.exe.
+    if (migratorPath.empty()) {
+        const std::wstring modDir = GetModuleDir();
+        const std::array<std::wstring, 2> candidates{
+            modDir.empty() ? L"" : (modDir + L"\\shared-engine-migrator.exe"),
+            dofusDir + L"\\shared-engine-migrator.exe",
+        };
+        for (const auto& cand : candidates) {
+            if (!cand.empty() && GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                migratorPath = cand;
+                break;
+            }
         }
     }
     if (migratorPath.empty()) {
@@ -153,6 +394,7 @@ bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDi
         return false;
     }
 
+    EnsureDirectoryTree(outDir);
     std::wstring cmd = L"\"" + migratorPath + L"\" --dofus-dir \"" + dofusDir + L"\" --out-dir \"" + outDir + L"\"";
     std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
     cmdBuf.push_back(L'\0');
@@ -163,6 +405,7 @@ bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDi
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
 
+    MigrationProgressDialog progressUi;
     Log("migrator=starting");
     if (!CreateProcessW(migratorPath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {

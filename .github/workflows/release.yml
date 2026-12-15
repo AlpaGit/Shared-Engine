@@ -31,12 +31,7 @@ jobs:
           $env:PYTHONPATH = "$PWD/tests"
           python -m unittest discover -s tests -p "*_tests.py" -v
 
-      - name: Build universal version.dll (version-agnostic, runtime JSON)
-        shell: pwsh
-        run: |
-          python scripts/build_universal.py --out release-stage --work build-obj
-
-      - name: Build standalone shared-engine-migrator.exe
+      - name: Build embedded shared-engine-migrator.exe
         shell: pwsh
         run: |
           $recipe = (Resolve-Path "core/recipes/reference-recipe.json.gz").Path
@@ -44,36 +39,57 @@ jobs:
             --paths scripts `
             --collect-binaries capstone `
             --add-data "$recipe;." `
-            --distpath release-stage `
+            --distpath build-migrator `
             --workpath build-pyinstaller `
             --specpath build-pyinstaller `
             scripts/runtime_migrator.py
 
-      - name: Package release archive and SHA-256 checksums
+      - name: Build all-in-one universal version.dll
         shell: pwsh
         run: |
+          python scripts/build_universal.py `
+            --out release-stage `
+            --work build-obj `
+            --migrator build-migrator/shared-engine-migrator.exe
+
+      - name: Package turnkey release archive and SHA-256 checksums
+        shell: pwsh
+        run: |
+          Copy-Item scripts/Install-SharedEngine.bat release-stage/Install-SharedEngine.bat
+          Copy-Item scripts/Uninstall-SharedEngine.bat release-stage/Uninstall-SharedEngine.bat
+
           @"
-          Shared-Engine (Universal Runtime Build)
-          =======================================
+          Shared-Engine - Edition Cle en Main (fichier unique version.dll)
+          ================================================================
 
-          Installation :
-          1. Copier `version.dll` et `shared-engine-migrator.exe` dans le dossier d'installation de Dofus 3 (à côté de `Dofus.exe`).
-          2. Lancer Dofus normalement via Ankama Launcher.
+          Installation rapide (au choix) :
+          Option 1 (1 clic) : Fermer Dofus, puis double-cliquer sur Install-SharedEngine.bat.
+          Option 2 (manuel) : Copier uniquement version.dll dans le dossier de Dofus 3 (a cote de Dofus.exe).
 
-          Mises à jour Dofus automatiques :
-          - `version.dll` ne contient aucun offset figé au build time.
-          - Au premier lancement (ou automatiquement après une mise à jour de Dofus 3), `version.dll` détecte l'empreinte SHA-256 de `GameAssembly.dll` et invoque silencieusement `shared-engine-migrator.exe` pour générer et vérifier `symbols.json` et `profile.json` à la volée dans `%LOCALAPPDATA%\DofusSharedEngine\profiles\<sha256>\`.
-          - Les lancements suivants réutilisent le cache instantanément (< 15 ms).
+          Mises a jour automatiques de Dofus 3 :
+          - Tout est integre dans le seul fichier version.dll (aucune recompilation requise).
+          - Au premier lancement ou apres une mise a jour de Dofus 3, une petite fenetre
+            d'adaptation automatique apparait une seule fois pendant la generation du cache
+            (%LOCALAPPDATA%\DofusSharedEngine\profiles\<sha256>\), puis Dofus demarre normalement.
+          - Tous les lancements suivants utilisent le cache instantanement.
+
+          Desinstallation :
+          - Double-cliquer sur Uninstall-SharedEngine.bat ou supprimer version.dll du dossier Dofus.
+
+          Note :
+          - Le hook FileCheck a ete retire : cette version n'intercepte pas le controle d'integrite FileCheck.
           "@ | Set-Content -Path release-stage/README.txt -Encoding UTF8
 
-          $files = @("version.dll", "shared-engine-migrator.exe", "README.txt")
+          $files = @("version.dll", "Install-SharedEngine.bat", "Uninstall-SharedEngine.bat", "README.txt")
           $sums = foreach ($f in $files) {
             $h = (Get-FileHash -Algorithm SHA256 -Path "release-stage/$f").Hash.ToLowerInvariant()
             "$h  $f"
           }
           $sums | Set-Content -Path release-stage/SHA256SUMS.txt -Encoding ASCII
 
-          Compress-Archive -Path release-stage/version.dll, release-stage/shared-engine-migrator.exe, release-stage/README.txt, release-stage/SHA256SUMS.txt -DestinationPath release-stage/Shared-Engine-win64.zip -Force
+          Compress-Archive `
+            -Path release-stage/version.dll, release-stage/Install-SharedEngine.bat, release-stage/Uninstall-SharedEngine.bat, release-stage/README.txt, release-stage/SHA256SUMS.txt `
+            -DestinationPath release-stage/Shared-Engine-win64.zip -Force
           Get-ChildItem release-stage
 
       - name: Publish GitHub Release
@@ -85,17 +101,20 @@ jobs:
           $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmm")
           $tag = "build-$stamp-$shortSha"
           $notes = @"
-          Build automatique depuis ``$shortSha`` (``$env:GITHUB_REF_NAME``).
+          Build automatique cle en main depuis ``$shortSha`` (``$env:GITHUB_REF_NAME``).
 
-          Contenu de ``Shared-Engine-win64.zip`` :
-          - ``version.dll`` : DLL universelle (charge ``symbols.json`` et ``profile.json`` à la volée, assemble les 395 sites en mémoire).
-          - ``shared-engine-migrator.exe`` : générateur autonome embarquant la recette structurelle (migre automatiquement les nouvelles mises à jour de Dofus 3 sans recompilation).
-          - ``SHA256SUMS.txt`` : empreintes SHA-256 vérifiées.
+          ### Installation en 10 secondes
+          1. Fermer Dofus.
+          2. Telecharger **uniquement ``version.dll``** et le poser dans le dossier de Dofus 3 (a cote de ``Dofus.exe``), **ou** telecharger ``Shared-Engine-win64.zip`` et double-cliquer sur ``Install-SharedEngine.bat``.
+          3. Lancer Dofus normalement via Ankama Launcher.
+
+          ### Mises a jour Dofus automatiques
+          - ``version.dll`` embarque le moteur de migration autonome : en cas de mise a jour de Dofus 3, il regenere et verifie automatiquement ``symbols.json`` et ``profile.json`` a la volee dans ``%LOCALAPPDATA%\DofusSharedEngine\profiles\``, sans rien reinstaller ni recompiler.
+          - Le hook ``FileCheck`` est retire de ce fork (aucune interception du controle ``FileCheck``).
           "@
           gh release create $tag `
-            release-stage/Shared-Engine-win64.zip `
             release-stage/version.dll `
-            release-stage/shared-engine-migrator.exe `
+            release-stage/Shared-Engine-win64.zip `
             release-stage/SHA256SUMS.txt `
             --title "Shared-Engine $tag" `
             --notes $notes `

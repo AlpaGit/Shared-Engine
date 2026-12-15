@@ -327,6 +327,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     ref_profile = json.loads(args.ref_profile.read_text(encoding="utf-8"))
+    # Exclude FileCheck interception site (operation 210) so GameAssembly FileCheck is never hooked.
+    ref_profile["scoped"] = [
+        s for s in ref_profile.get("scoped", [])
+        if s.get("operation") != 210 and s.get("name") != "file_check_version_dll"
+    ]
     ref_symbols = json.loads(args.ref_symbols.read_text(encoding="utf-8"))
     ref_pe = PeImage(args.ref_assembly)
     if args.ref_metadata is not None:
