@@ -323,10 +323,11 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR dataDir, LPWSTR cmdLine, int s
     if (length && length < MAX_PATH && payload.ReadFromEnvironment()) {
         shared_engine::OpenJournal();
         const auto& config = shared_engine::GetHostConfig();
-        const auto target = background_host::ConnectOrClaim(executable, payload.View(), config.hotAttachPipeName,
-                                                            config.hotAttachMutexName, shared_engine::moduleHandle);
+        auto target = background_host::ConnectOrClaim(executable, payload.View(), config.hotAttachPipeName,
+                                                      config.hotAttachMutexName, shared_engine::moduleHandle);
         if (target.claim) {
             if (const auto code = RunFirstHost(inst, dataDir, cmdLine, executable, payload)) return *code;
+            target.claim.reset();
         }
         payload.Clear();
         if (target.attached.serverProcess) {
