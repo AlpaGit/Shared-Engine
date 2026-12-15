@@ -1,14 +1,21 @@
-// The standalone build leaves GameAssembly.dll unchanged on disk.
-// A mismatched site cancels installation before any site is modified.
+// Runtime version-agnostic standalone memory patcher.
+// Loads verified `profile.json` + `symbols.json` from cache (or spawns
+// `shared-engine-migrator.exe` on the fly when Dofus 3 updates), assembles the
+// trampoline block in memory directly against the live `GameAssembly.dll`, and
+// leaves all game files unchanged on disk.
+#include "client_symbols_generated.h"
 #include "runtime/runtime_state.h"
 #include "session_abi.h"
-#include <standalone_patch_generated.h>
+#include "standalone/bootstrap/runtime_patch_assembler.h"
+
 #include <array>
 #include <bcrypt.h>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 extern "C" {
 void SharedEngineStart(HMODULE game, shared_engine::OptionsSecondaires* options);
@@ -23,12 +30,13 @@ namespace shared_engine {
 namespace {
 
 std::uint8_t* g_trampolineMem = nullptr;
-std::array<RUNTIME_FUNCTION, standalone_patch::UNWIND_COUNT> g_unwindTable{};
+std::vector<RUNTIME_FUNCTION> g_unwindTable;
 bool g_unwindRegistered = false;
 
-using ProtectionsSites = std::array<DWORD, standalone_patch::SITE_COUNT>;
+runtime_patch::RuntimeProfile g_runtimeProfile{};
+bool g_runtimeProfileLoaded = false;
 
-bool FileDigestMatches(BCRYPT_ALG_HANDLE sha256, const std::wstring& file, const std::uint8_t (&expected)[32]) {
+bool ComputeFileSha256(BCRYPT_ALG_HANDLE sha256, const std::wstring& file, std::array<std::uint8_t, 32>& outDigest) {
     const HANDLE input = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                      OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (input == INVALID_HANDLE_VALUE) return false;
@@ -41,12 +49,142 @@ bool FileDigestMatches(BCRYPT_ALG_HANDLE sha256, const std::wstring& file, const
         if (!ok || !count) break;
         ok = BCryptHashData(hash, buffer, count, 0) >= 0;
     }
-    std::uint8_t digest[32];
-    ok = ok && BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0
-        && std::memcmp(digest, expected, sizeof(digest)) == 0;
+    ok = ok && BCryptFinishHash(hash, outDigest.data(), static_cast<ULONG>(outDigest.size()), 0) >= 0;
     if (hash) BCryptDestroyHash(hash);
     CloseHandle(input);
     return ok;
+}
+
+std::wstring ToHexW(const std::array<std::uint8_t, 32>& digest) {
+    static constexpr wchar_t kHex[] = L"0123456789abcdef";
+    std::wstring out;
+    out.reserve(64);
+    for (std::uint8_t b : digest) {
+        out.push_back(kHex[b >> 4]);
+        out.push_back(kHex[b & 0x0Fu]);
+    }
+    return out;
+}
+
+bool ReadTextFile(const std::wstring& path, std::string& out) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 16 * 1024 * 1024) {
+        CloseHandle(h);
+        return false;
+    }
+    out.resize(static_cast<std::size_t>(sz.QuadPart));
+    DWORD totalRead = 0;
+    while (totalRead < out.size()) {
+        DWORD chunk = 0;
+        if (!ReadFile(h, out.data() + totalRead, static_cast<DWORD>(out.size() - totalRead), &chunk, nullptr) || chunk == 0) {
+            CloseHandle(h);
+            out.clear();
+            return false;
+        }
+        totalRead += chunk;
+    }
+    CloseHandle(h);
+    return true;
+}
+
+std::wstring GetLocalCacheProfileDir(const std::wstring& asmHex) {
+    wchar_t localApp[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    return std::wstring(localApp) + L"\\DofusSharedEngine\\profiles\\" + asmHex;
+}
+
+std::wstring GetModuleDir() {
+    wchar_t buf[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(reinterpret_cast<HMODULE>(moduleHandle), buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    std::wstring s(buf, n);
+    const auto sep = s.find_last_of(L"\\/");
+    return sep == std::wstring::npos ? L"" : s.substr(0, sep);
+}
+
+bool TryLoadVerifiedBundle(
+    const std::wstring& dir,
+    const std::array<std::uint8_t, 32>& asmSha,
+    const std::array<std::uint8_t, 32>& unitySha,
+    const std::array<std::uint8_t, 32>& metaSha) {
+    if (dir.empty()) return false;
+    std::string profText, symText;
+    if (!ReadTextFile(dir + L"\\profile.json", profText) || !ReadTextFile(dir + L"\\symbols.json", symText)) {
+        return false;
+    }
+    runtime_patch::RuntimeProfile parsed{};
+    std::string err;
+    if (!runtime_patch::ParseProfileJson(profText, parsed, err)) {
+        Log(("profile=parse_failed " + err).c_str());
+        return false;
+    }
+    if (parsed.assemblySha256 != asmSha || parsed.unityPlayerSha256 != unitySha || parsed.metadataSha256 != metaSha) {
+        return false;
+    }
+    if (!symbols::LoadRuntimeSymbols(symText, parsed.populationNoEntitySite, err)) {
+        Log(("symbols=load_failed " + err).c_str());
+        return false;
+    }
+    g_runtimeProfile = std::move(parsed);
+    g_runtimeProfileLoaded = true;
+    Log(("profile=loaded version=" + g_runtimeProfile.version).c_str());
+    return true;
+}
+
+bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDir) {
+    std::wstring migratorPath;
+    const std::wstring modDir = GetModuleDir();
+    const std::array<std::wstring, 2> candidates{
+        modDir.empty() ? L"" : (modDir + L"\\shared-engine-migrator.exe"),
+        dofusDir + L"\\shared-engine-migrator.exe",
+    };
+    for (const auto& cand : candidates) {
+        if (!cand.empty() && GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            migratorPath = cand;
+            break;
+        }
+    }
+    if (migratorPath.empty()) {
+        Log("migrator=not_found");
+        return false;
+    }
+
+    std::wstring cmd = L"\"" + migratorPath + L"\" --dofus-dir \"" + dofusDir + L"\" --out-dir \"" + outDir + L"\"";
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+
+    Log("migrator=starting");
+    if (!CreateProcessW(migratorPath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        Log("migrator=spawn_failed");
+        return false;
+    }
+    const DWORD waitRc = WaitForSingleObject(pi.hProcess, 240000);
+    DWORD exitCode = 1;
+    const bool gotExit = (waitRc == WAIT_OBJECT_0) && GetExitCodeProcess(pi.hProcess, &exitCode);
+    if (waitRc == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (!gotExit || exitCode != 0) {
+        char msg[96]{};
+        _snprintf_s(msg, sizeof(msg), _TRUNCATE, "migrator=failed wait=%lu exit=%lu", waitRc, exitCode);
+        Log(msg);
+        return false;
+    }
+    Log("migrator=succeeded");
+    return true;
 }
 
 [[noreturn]] void ArretePatchNonRestaurable() {
@@ -64,11 +202,20 @@ void LibereRessourcesPatch(std::uint8_t* mem) {
         }
         g_unwindRegistered = false;
     }
+    g_unwindTable.clear();
     if (mem && !VirtualFree(mem, 0, MEM_RELEASE)) {
         Log("patch=memory_free_failed");
         return;
     }
     g_trampolineMem = nullptr;
+}
+
+bool CompareSiteBytesSafe(const std::uint8_t* ptr, const std::uint8_t* expected, std::size_t len) {
+    __try {
+        return std::memcmp(ptr, expected, len) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 bool EcritOctetsSite(std::uint8_t* dst, const std::uint8_t* octets, std::size_t longueur) {
@@ -87,16 +234,19 @@ bool TermineEcritureSite(std::uint8_t* dst, std::size_t longueur, DWORD protecti
     return restauree && cacheVide;
 }
 
-void RestaureSites(std::uint8_t* gameBase, const ProtectionsSites& protections, std::size_t nombre) {
+void RestaureSites(
+    std::uint8_t* gameBase,
+    const std::vector<runtime_patch::SitePatch>& sites,
+    const std::vector<DWORD>& protections,
+    std::size_t nombre) {
     while (nombre != 0) {
         const auto i = --nombre;
-        const auto& site = standalone_patch::SITES[i];
+        const auto& site = sites[i];
         auto* dst = gameBase + site.siteRva;
         DWORD ignored = 0;
         if (!VirtualProtect(dst, site.totalLen, PAGE_EXECUTE_READWRITE, &ignored)
             || !EcritOctetsSite(dst, site.expected, site.totalLen)
             || !TermineEcritureSite(dst, site.totalLen, protections[i])) {
-            // Solo mode requires both the original bytes and the original page protections.
             ArretePatchNonRestaurable();
         }
     }
@@ -130,7 +280,7 @@ bool ReadModuleImageBounds(HMODULE mod, std::uint8_t*& outBase, std::size_t& out
 
 std::uint8_t* AllocNearModule(std::uintptr_t moduleBase, std::size_t moduleSize, std::size_t allocSize) {
     constexpr std::uintptr_t GRAN = 0x10000;
-    constexpr std::uintptr_t MAX_RANGE = 0x70000000ULL; // Leave headroom within the signed 2 GiB range.
+    constexpr std::uintptr_t MAX_RANGE = 0x70000000ULL;
     const std::size_t alignedAlloc = AlignUp(allocSize, GRAN);
 
     const std::uintptr_t highStart = AlignUp(moduleBase + moduleSize, GRAN);
@@ -184,7 +334,6 @@ bool ProtectionSiteUniforme(const std::uint8_t* adresse, std::size_t longueur) {
     if (!VirtualQuery(adresse, &region, sizeof(region)) || region.State != MEM_COMMIT
         || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || longueur > region.RegionSize) return false;
     const auto offset = reinterpret_cast<std::uintptr_t>(adresse) - reinterpret_cast<std::uintptr_t>(region.BaseAddress);
-    // VirtualProtect reports the previous protection of the first page only.
     return offset <= region.RegionSize - longueur;
 }
 
@@ -193,25 +342,45 @@ bool ProtectionSiteUniforme(const std::uint8_t* adresse, std::size_t longueur) {
 bool CanStartStandaloneHost(std::wstring_view executable) {
     const auto separator = executable.find_last_of(L"\\/");
     if (separator == executable.npos) return false;
-    const std::wstring root(executable.substr(0, separator + 1));
-    const std::array files{
-        root + L"GameAssembly.dll",
-        root + L"UnityPlayer.dll",
-        root + L"Dofus_Data\\il2cpp_data\\Metadata\\global-metadata.dat",
-    };
+    const std::wstring dofusDir(executable.substr(0, separator));
+    const std::wstring root = dofusDir + L"\\";
+
+    std::array<std::uint8_t, 32> asmSha{}, unitySha{}, metaSha{};
     BCRYPT_ALG_HANDLE sha256 = nullptr;
     if (BCryptOpenAlgorithmProvider(&sha256, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return false;
-    bool compatible = true;
-    for (std::size_t i = 0; i < files.size() && compatible; ++i) {
-        compatible = FileDigestMatches(sha256, files[i], standalone_patch::CLIENT_INPUTS_SHA256[i]);
-    }
+    const bool hashed = ComputeFileSha256(sha256, root + L"GameAssembly.dll", asmSha)
+        && ComputeFileSha256(sha256, root + L"UnityPlayer.dll", unitySha)
+        && ComputeFileSha256(sha256, root + L"Dofus_Data\\il2cpp_data\\Metadata\\global-metadata.dat", metaSha);
     BCryptCloseAlgorithmProvider(sha256, 0);
-    return compatible;
+    if (!hashed) return false;
+
+    const std::wstring asmHex = ToHexW(asmSha);
+    const std::wstring cacheDir = GetLocalCacheProfileDir(asmHex);
+    const std::wstring modDir = GetModuleDir();
+
+    // 1. Check cached or local bundles first (instant <15ms path).
+    const std::array<std::wstring, 4> searchDirs{
+        cacheDir,
+        dofusDir + L"\\shared-engine-profiles\\" + asmHex,
+        modDir.empty() ? L"" : (modDir + L"\\profiles\\" + asmHex),
+        dofusDir,
+    };
+    for (const auto& dir : searchDirs) {
+        if (TryLoadVerifiedBundle(dir, asmSha, unitySha, metaSha)) {
+            return true;
+        }
+    }
+
+    // 2. Cache miss (Dofus updated!): generate verified JSON bundle on the fly.
+    if (!cacheDir.empty() && RunOnTheFlyMigrator(dofusDir, cacheDir)) {
+        return TryLoadVerifiedBundle(cacheDir, asmSha, unitySha, metaSha);
+    }
+    return false;
 }
 
 bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*& outOptions) {
     outOptions = nullptr;
-    if (g_trampolineMem) return false;
+    if (g_trampolineMem || !g_runtimeProfileLoaded || !symbols::AreRuntimeSymbolsLoaded()) return false;
 
     std::uint8_t* gameBase = nullptr;
     std::size_t imageSize = 0;
@@ -220,9 +389,16 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
         return false;
     }
 
+    runtime_patch::AssembledPatch assembled{};
+    std::string asmErr;
+    if (!runtime_patch::AssembleRuntimePatch(g_runtimeProfile, gameBase, imageSize, assembled, asmErr)) {
+        Log(("patch=runtime_assemble_failed " + asmErr).c_str());
+        return false;
+    }
+
     // Validate every site before modifying any of them.
-    for (std::size_t i = 0; i < standalone_patch::SITE_COUNT; ++i) {
-        const auto& site = standalone_patch::SITES[i];
+    for (std::size_t i = 0; i < assembled.sites.size(); ++i) {
+        const auto& site = assembled.sites[i];
         if (site.totalLen == 0 || site.totalLen > sizeof(site.expected)
             || site.opcodeLen == 0 || site.opcodeLen > 2
             || static_cast<std::size_t>(site.opcodeLen) + 4 > site.totalLen
@@ -234,12 +410,7 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
             Log("patch=site_protection_incompatible");
             return false;
         }
-        bool match = false;
-        __try {
-            match = std::memcmp(gameBase + site.siteRva, site.expected, site.totalLen) == 0;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            match = false;
-        }
+        const bool match = CompareSiteBytesSafe(gameBase + site.siteRva, site.expected, site.totalLen);
         if (!match) {
             char msg[128]{};
             _snprintf_s(msg, sizeof(msg), _TRUNCATE,
@@ -251,7 +422,7 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
     }
 
     const auto gameAddr = reinterpret_cast<std::uintptr_t>(gameBase);
-    std::uint8_t* mem = AllocNearModule(gameAddr, imageSize, standalone_patch::TOTAL_SIZE);
+    std::uint8_t* mem = AllocNearModule(gameAddr, imageSize, assembled.totalSize);
     if (!mem) {
         Log("patch=near_alloc_unavailable");
         return false;
@@ -259,15 +430,14 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
 
     const auto memAddr = reinterpret_cast<std::uintptr_t>(mem);
     const std::int64_t delta = static_cast<std::int64_t>(memAddr - gameAddr)
-                             - static_cast<std::int64_t>(standalone_patch::EXPECTED_CODE_RVA);
+                             - static_cast<std::int64_t>(assembled.expectedCodeRva);
 
-    std::memcpy(mem, standalone_patch::CODE_BYTES, standalone_patch::CODE_SIZE);
-    std::memcpy(mem + standalone_patch::DATA_OFFSET, standalone_patch::DATA_BYTES, standalone_patch::DATA_SIZE);
+    std::memcpy(mem, assembled.codeBytes.data(), assembled.codeBytes.size());
+    std::memcpy(mem + assembled.dataOffset, assembled.dataBytes.data(), assembled.dataBytes.size());
 
     // Relocate references from the generated block to GameAssembly.
-    for (std::size_t i = 0; i < standalone_patch::FIXUP_COUNT; ++i) {
-        const std::uint32_t off = standalone_patch::CODE_FIXUPS[i];
-        if (static_cast<std::size_t>(off) + 4 > standalone_patch::CODE_SIZE) {
+    for (const std::uint32_t off : assembled.fixups) {
+        if (static_cast<std::size_t>(off) + 4 > assembled.codeBytes.size()) {
             VirtualFree(mem, 0, MEM_RELEASE);
             Log("patch=fixup_out_of_bounds");
             return false;
@@ -285,8 +455,7 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
     }
 
     // Check branch ranges before modifying any site.
-    for (std::size_t i = 0; i < standalone_patch::SITE_COUNT; ++i) {
-        const auto& site = standalone_patch::SITES[i];
+    for (const auto& site : assembled.sites) {
         const std::int64_t targetAddr = static_cast<std::int64_t>(memAddr + site.targetCodeOffset);
         const std::int64_t nextIp = static_cast<std::int64_t>(gameAddr + site.siteRva + site.opcodeLen + 4);
         if (!FitsRel32(targetAddr - nextIp)) {
@@ -301,32 +470,33 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
         reinterpret_cast<void*>(&SharedEngineTick),
         reinterpret_cast<void*>(&SharedEngineScopedCall),
     };
-    std::memcpy(mem + standalone_patch::IAT_OFFSET, callbacks, sizeof(callbacks));
+    std::memcpy(mem + assembled.iatOffset, callbacks, sizeof(callbacks));
 
     DWORD oldCodeProt = 0;
-    if (!VirtualProtect(mem, standalone_patch::DATA_OFFSET, PAGE_EXECUTE_READ, &oldCodeProt)) {
+    if (!VirtualProtect(mem, assembled.dataOffset, PAGE_EXECUTE_READ, &oldCodeProt)) {
         VirtualFree(mem, 0, MEM_RELEASE);
         Log("patch=code_rx_protect_failed");
         return false;
     }
-    if constexpr (standalone_patch::RODATA_SIZE > 0) {
+    if (assembled.rodataSize > 0) {
         DWORD oldRoProt = 0;
-        if (!VirtualProtect(mem + standalone_patch::DATA_OFFSET, standalone_patch::RODATA_SIZE, PAGE_READONLY, &oldRoProt)) {
+        if (!VirtualProtect(mem + assembled.dataOffset, assembled.rodataSize, PAGE_READONLY, &oldRoProt)) {
             VirtualFree(mem, 0, MEM_RELEASE);
             Log("patch=rodata_protect_failed");
             return false;
         }
     }
-    if (!FlushInstructionCache(GetCurrentProcess(), mem, standalone_patch::DATA_OFFSET)) {
+    if (!FlushInstructionCache(GetCurrentProcess(), mem, assembled.dataOffset)) {
         LibereRessourcesPatch(mem);
         Log("patch=icache_flush_failed");
         return false;
     }
 
-    for (std::size_t i = 0; i < standalone_patch::UNWIND_COUNT; ++i) {
-        g_unwindTable[i].BeginAddress = standalone_patch::UNWINDS[i].beginOffset;
-        g_unwindTable[i].EndAddress = standalone_patch::UNWINDS[i].endOffset;
-        g_unwindTable[i].UnwindData = standalone_patch::UNWINDS[i].unwindInfoOffset;
+    g_unwindTable.resize(assembled.unwinds.size());
+    for (std::size_t i = 0; i < assembled.unwinds.size(); ++i) {
+        g_unwindTable[i].BeginAddress = assembled.unwinds[i].beginOffset;
+        g_unwindTable[i].EndAddress = assembled.unwinds[i].endOffset;
+        g_unwindTable[i].UnwindData = assembled.unwinds[i].unwindInfoOffset;
     }
     if (!g_unwindTable.empty()) {
         g_unwindRegistered = RtlAddFunctionTable(
@@ -340,16 +510,16 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
         }
     }
 
-    ProtectionsSites protections{};
+    std::vector<DWORD> protections(assembled.sites.size(), 0);
     std::size_t sitesTouches = 0;
     const auto refusePatch = [&](const char* raison) {
         Log(raison);
-        RestaureSites(gameBase, protections, sitesTouches);
+        RestaureSites(gameBase, assembled.sites, protections, sitesTouches);
         LibereRessourcesPatch(mem);
         return false;
     };
-    for (std::size_t i = 0; i < standalone_patch::SITE_COUNT; ++i) {
-        const auto& site = standalone_patch::SITES[i];
+    for (std::size_t i = 0; i < assembled.sites.size(); ++i) {
+        const auto& site = assembled.sites[i];
         std::uint8_t* dst = gameBase + site.siteRva;
         const std::int64_t targetAddr = static_cast<std::int64_t>(memAddr + site.targetCodeOffset);
         const std::int64_t nextIp = static_cast<std::int64_t>(gameAddr + site.siteRva + site.opcodeLen + 4);
@@ -370,17 +540,16 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
     }
 
     g_trampolineMem = mem;
-    outOptions = standalone_patch::OPTIONS_OFFSET
-        ? reinterpret_cast<OptionsSecondaires*>(mem + standalone_patch::OPTIONS_OFFSET)
+    outOptions = assembled.optionsOffset
+        ? reinterpret_cast<OptionsSecondaires*>(mem + assembled.optionsOffset)
         : nullptr;
     char msg[128]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                 "patch=applied sites=%zu fixups=%zu unwind=%zu",
-                standalone_patch::SITE_COUNT, standalone_patch::FIXUP_COUNT, standalone_patch::UNWIND_COUNT);
+                assembled.sites.size(), assembled.fixups.size(), assembled.unwinds.size());
     Log(msg);
     return true;
 }
-
 
 void LiberePatchMemoireGameAssembly() {
     LibereRessourcesPatch(g_trampolineMem);

@@ -12,6 +12,7 @@ ENGINE_ROOT = Path(__file__).resolve().parents[1]
 CORE_DIR = ENGINE_ROOT / "core"
 CORE_SOURCES = tuple(CORE_DIR / source for source in (
     "runtime/core_il2cpp.cpp",
+    "runtime/client_symbols_runtime.cpp",
     "runtime/file_check.cpp",
     "runtime/log_files.cpp",
     "runtime/journal.cpp",

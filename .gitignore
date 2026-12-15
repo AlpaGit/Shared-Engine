@@ -15,6 +15,7 @@ __pycache__/
 shared-engine-logs/
 *_generated.h
 !/tests/ui_fixtures/client_symbols_generated.h
+!/core/client_symbols_generated.h
 
 # Local client files (not distributed on GitHub)
 /core/profiles/
