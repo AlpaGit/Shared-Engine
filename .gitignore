@@ -1,0 +1,21 @@
+# Build outputs
+bin/
+build/
+cmake-build-*/
+CMakeFiles/
+dist/
+obj/
+out/
+__pycache__/
+*.py[cod]
+.vs/
+*.user
+
+# Local runtime and generated files
+shared-engine-logs/
+*_generated.h
+!/tests/ui_fixtures/client_symbols_generated.h
+
+# Local client files (not distributed on GitHub)
+/core/profiles/
+/scripts/patch_profiles.py

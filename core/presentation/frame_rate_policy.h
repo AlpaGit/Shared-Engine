@@ -1,0 +1,56 @@
+#pragma once
+
+#include <optional>
+
+namespace shared_engine {
+
+struct FrameRateDecision {
+    int remembered;
+    bool updateActive;
+    bool apply;
+};
+
+class FrameRatePolicy {
+public:
+    // The runtime temporarily reports 8 or 30 FPS in the background. Zero is
+    // transient too. A user preference already stored for a view takes precedence.
+    static constexpr bool CanLearn(int current) noexcept {
+        return current != 8 && current != 30 && current != 0;
+    }
+
+    void Observe(int current) noexcept {
+        if (!initial_ && CanLearn(current)) initial_ = current;
+    }
+
+    FrameRateDecision Select(int current, bool switched, std::optional<int> saved,
+                             std::optional<int> active) const noexcept {
+        const int fallback = initial_.value_or(active.value_or(-1));
+        const int preferred = saved.value_or(fallback);
+        if (switched) return {preferred, true, preferred != 0 && preferred != current};
+        // Only learn a new limit while the same view remains focused.
+        if (CanLearn(current)) return {current, current != preferred, false};
+        return {preferred, false, current != 0 && preferred != 0 && current != preferred};
+    }
+
+private:
+    std::optional<int> initial_;
+};
+
+struct MipmapStreamingDecision {
+    bool apply;
+    bool active;
+    float budgetMb;
+    int maxLevelReduction;
+};
+
+inline constexpr float HighQualityMipmapBudgetMb = 512.0f;
+inline constexpr int HighQualityMipmapMaxReduction = 1;
+
+// High quality disables streaming and pins textures at mip 0. Preserve the existing
+// Low and Medium budgets when streaming is already active.
+constexpr MipmapStreamingDecision SelectHighQualityMipmapStreaming(bool currentlyActive) noexcept {
+    if (currentlyActive) return {false, true, 0.0f, 0};
+    return {true, true, HighQualityMipmapBudgetMb, HighQualityMipmapMaxReduction};
+}
+
+} // namespace shared_engine

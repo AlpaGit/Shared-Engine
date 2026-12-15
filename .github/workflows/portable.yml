@@ -1,0 +1,41 @@
+name: Composants portables
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: Tests hors jeu (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        id: python
+        with:
+          python-version: '3.13'
+      - name: Contrôler le contenu du dépôt
+        shell: bash
+        run: |
+          git ls-files --cached --ignored --exclude-per-directory=.gitignore -- . > "$RUNNER_TEMP/ignored-files.txt"
+          if [[ -s "$RUNNER_TEMP/ignored-files.txt" ]]; then
+            echo "::error::Des fichiers locaux sont suivis par Git."
+            cat "$RUNNER_TEMP/ignored-files.txt"
+            exit 1
+          fi
+      - name: Configurer les tests
+        run: cmake -S tests -B obj/portable -DCMAKE_BUILD_TYPE=Release "-DPython3_EXECUTABLE=${{ steps.python.outputs.python-path }}"
+      - name: Compiler les composants portables
+        run: cmake --build obj/portable --config Release --target portable_checks --parallel 4
+      - name: Exécuter les tests
+        run: ctest --test-dir obj/portable -C Release -L "^portable$" --no-tests=error --output-on-failure --output-junit portable.xml
+      - name: Vérifier chaque résultat
+        run: python -B -X utf8 tests/test_scope.py obj/portable/portable-tests.txt --junit obj/portable/portable.xml

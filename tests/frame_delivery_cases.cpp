@@ -1,0 +1,633 @@
+#include "input/input_state.h"
+#include "presentation/renderers/d3d12_presenter.h"
+#include "presentation/view_state.h"
+#include "presentation/win32_view.h"
+#include "sessions/session_state.h"
+#include "sessions/ui_state.h"
+#include "world/map_state.h"
+#include "display_fixture.h"
+#include "presentation/renderers/gdi_presenter.h"
+#include "test_check.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+
+namespace shared_engine {
+
+void SetPresenterStatus(bool failed, std::uint64_t frames);
+void ExpectSwapTarget(int slot, unsigned width, unsigned height);
+void SetOfflineSurface(HWND window);
+
+namespace {
+
+constexpr int slot = 1;
+constexpr int width = 8, height = 4;
+constexpr int bytes = width * height * 4;
+struct Texture {
+    int w = width, h = height;
+    bool destroyed = false;
+};
+struct Capture {
+    bool ready = true, failed = false;
+    int layers = 1, size = bytes;
+    std::array<std::uint32_t, width * height> pixels{};
+};
+
+Texture original, replacement;
+int camera{}, primary{}, secondary{}, canvas{}, compositor{};
+void* panelTarget = &original;
+void* cameraTarget = &original;
+bool cameraOn{}, allowCreation{}, allowRetention{};
+int renderCount{}, requested{}, copied{}, cameraChanges{}, releasedOld{};
+std::array<Capture, 8> captures{};
+auto& view = vues[slot];
+
+HWND MakeWindow(DWORD style = WS_POPUP, int index = slot) {
+    WNDCLASSW cls{};
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpfnWndProc = VueWndProc;
+    cls.lpszClassName = L"SharedEngine.OfflineView";
+    CHECK(RegisterClassW(&cls) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+    HWND window = CreateWindowExW(WS_EX_NOACTIVATE, cls.lpszClassName, L"", style,
+        0, 0, 64, 32, nullptr, nullptr, cls.hInstance, reinterpret_cast<void*>(static_cast<INT_PTR>(index)));
+    CHECK(window && GetWindowLongPtrW(window, GWLP_USERDATA) == index && !IsWindowVisible(window));
+    vues[index].window = window;
+    return window;
+}
+
+ViewFrame SetupFrame(DWORD style = WS_POPUP) {
+    MakeWindow(style);
+    view.hasFrame = true;
+    view.compositorHandle = &compositor;
+    view.cameraHandle = &camera;
+    view.textureHandle = &original;
+    view.panneauHandle = &secondary;
+    view.panneauPrincipalHandle = &primary;
+    view.bytes = bytes;
+    auto& header = view.bitmap.bmiHeader;
+    header.biSize = sizeof(header);
+    header.biWidth = width;
+    header.biHeight = -height;
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    header.biCompression = BI_RGB;
+    vueApi.cameraClass = &camera;
+    vueApi.panelClass = &primary;
+    api.objectGetClass = [](void* obj) -> void* { return obj == &camera ? &camera : &primary; };
+    vueApi.panelTexture = [](void*, const void*) { return panelTarget; };
+    vueApi.ciblePanneau = [](void*, void* t, const void*) { panelTarget = t; };
+    vueApi.cibleCamera = [](void*, void* t, const void*) { cameraTarget = t; };
+    vueApi.cameraActive = [](void*, const void*) { return cameraOn; };
+    vueApi.activeCamera = [](void*, bool on, const void*) { ++cameraChanges; cameraOn = on; };
+    vueApi.width = [](void* t, const void*) { return static_cast<Texture*>(t)->w; };
+    vueApi.height = [](void* t, const void*) { return static_cast<Texture*>(t)->h; };
+    vueApi.release = [](void* h) { if (h == &original) ++releasedOld; };
+    vueApi.detruitObjet = [](void* t, const void*) {
+        auto& texture = *static_cast<Texture*>(t);
+        CHECK(!texture.destroyed);
+        texture.destroyed = true;
+    };
+    pointeurApi.panneau = [](void* settings, const void*) -> void* {
+        return settings == &secondary ? &canvas : &primary;
+    };
+    vueApi.rendPanneau = [](void* p, bool force, const void*) { CHECK(p == &canvas && force); ++renderCount; };
+    ViewFrame frame{};
+    frame.presentation.render.set(slot - PREMIERE_SESSION_SECONDAIRE);
+    return frame;
+}
+
+void InstallReadbacks() {
+    vueApi.request = [](void* t, int mip, int format, void*, const void*) {
+        CHECK(t == &original && !mip && format == BGRA32);
+        CHECK(requested < static_cast<int>(captures.size()));
+        auto& capture = captures[requested++];
+        capture.pixels.fill(0xff001000u + requested);
+        return Readback{&capture, requested};
+    };
+    vueApi.hasError = [](Readback* r, const void*) { return static_cast<Capture*>(r->pointer)->failed; };
+    vueApi.done = [](Readback* r, const void*) { return static_cast<Capture*>(r->pointer)->ready; };
+    vueApi.layerBytes = [](Readback* r, const void*) { return static_cast<Capture*>(r->pointer)->size; };
+    vueApi.layers = [](Readback* r, const void*) { return static_cast<Capture*>(r->pointer)->layers; };
+    vueApi.pixels = [](Readback* r, int layer, const void*) -> void* {
+        CHECK(layer == 0);
+        ++copied;
+        return static_cast<Capture*>(r->pointer)->pixels.data();
+    };
+}
+
+void ExpectImage(const Capture& capture) {
+    auto* pixels = static_cast<const std::uint32_t*>(view.tampons[view.tamponAffiche].pixels);
+    CHECK(pixels && std::equal(capture.pixels.begin(), capture.pixels.end(), pixels));
+}
+
+} // namespace
+
+void CheckWindowCreation() {
+    static int host{}, hostCamera{}, pointer{}, mouse{}, count{}, handles{};
+    static bool clear = true, occupied{}, constructorError{};
+    static const void* allocationFailure{};
+    static void* retentionFailure{};
+    moduleHandle = GetModuleHandleW(nullptr);
+    const HWND surface = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"Offline", WS_POPUP,
+        0, 0, 640, 360, nullptr, nullptr, moduleHandle, nullptr);
+    CHECK(surface);
+    SetOfflineSurface(surface);
+    ready = true;
+    vueApiReady = pointeurApiPret = true;
+    primaryHandle = &host;
+    SessionSecondaire session{};
+    session.compositeur = &compositor;
+    session.documentA = &primary;
+    session.documentB = &secondary;
+    sessionsPubliees[slot].store(&session);
+    apiSession.reglagesDocument = [](void* doc, const void*) { return doc; };
+    api.objectGetClass = [](void* obj) -> void* {
+        if (obj == &camera || obj == &hostCamera) return &camera;
+        if (obj == &primary || obj == &secondary) return &primary;
+        return &host;
+    };
+    api.classGetFieldFromName = [](void* type, const char*) { return type; };
+    api.fieldGetValue = [](void* obj, void*, void* out) { *static_cast<void**>(out) = obj; };
+    vueApi.cameraClass = &camera;
+    vueApi.panelClass = &primary;
+    vueApi.cameraTexture = [](void* obj, const void*) { return obj == &camera ? cameraTarget : &original; };
+    vueApi.panelTexture = [](void* obj, const void*) { return obj == &secondary ? panelTarget : &original; };
+    vueApi.largeurCamera = [](void*, const void*) { return 640; };
+    vueApi.hauteurCamera = [](void*, const void*) { return 360; };
+    vueApi.width = [](void* obj, const void*) { return static_cast<Texture*>(obj)->w; };
+    vueApi.height = [](void* obj, const void*) { return static_cast<Texture*>(obj)->h; };
+    vueApi.cibleCamera = [](void*, void* tex, const void*) { cameraTarget = tex; };
+    vueApi.ciblePanneau = [](void*, void* tex, const void*) { panelTarget = tex; };
+    vueApi.effaceFond = [](void*, const void*) { return clear; };
+    vueApi.regleEffacement = [](void*, bool value, const void*) { clear = value; };
+    vueApi.modeEcran = [](const void*) { return 3; };
+    vueApi.typeAppareilGraphique = [](const void*) { return 0; };
+    vueApi.keep = [](void* obj, bool) -> void* {
+        if (obj == retentionFailure) return nullptr;
+        ++handles;
+        return obj;
+    };
+    vueApi.release = [](void*) { CHECK(--handles >= 0); };
+    vueApi.classeTextureRendu = &replacement;
+    vueApi.construitTexture = [](void* t, int w, int h, int, const void*) {
+        CHECK(t == &replacement);
+        replacement = {w, h, false};
+    };
+    vueApi.creeTexture = [](void*, const void*) { return allowCreation; };
+    vueApi.detruitObjet = [](void* t, const void*) {
+        CHECK(t == &replacement && !replacement.destroyed);
+        replacement.destroyed = true;
+    };
+    pointeurApi.initialiseClasse = [](void*) {};
+    pointeurApi.champNombrePointeurs = &count;
+    pointeurApi.champTypeSouris = &mouse;
+    pointeurApi.litStatique = [](void* field, void* out) {
+        if (field == &count) *static_cast<int*>(out) = 8;
+        else { CHECK(field == &mouse); *static_cast<void**>(out) = &mouse; }
+    };
+    pointeurApi.panneau = [](void* settings, const void*) { return settings; };
+    pointeurApi.panneauDuPointeur = [](int, int, const void*) -> void* { return occupied ? &host : nullptr; };
+    pointeurApi.classeDonnees = &pointer;
+    pointeurApi.alloueObjet = [](const void* type) {
+        return type == allocationFailure ? nullptr : const_cast<void*>(type);
+    };
+    pointeurApi.appelle = [](const void*, void*, void**, void** error) -> void* {
+        if (constructorError) *error = &pointer;
+        return nullptr;
+    };
+    pointeurApi.identifiant = [](void* obj, int id, const void*) { CHECK(obj == &pointer && id == 7); };
+    pointeurApi.type = [](void*, void* type, const void*) { CHECK(type == &mouse); };
+    pointeurApi.sourisPrincipale = [](void*, bool value, const void*) { CHECK(value); };
+    auto open = [] { return OuvreVue(slot, &compositor, &hostCamera, &primary, &camera, &secondary); };
+    occupied = true;
+    CHECK(!open() && !handles && !view.window);
+    occupied = false;
+    auto expectRollback = [&] {
+        CHECK(!open() && !handles && !view.window && !view.textureHandle);
+        CHECK(clear && cameraTarget == &original && panelTarget == &original && !original.destroyed);
+    };
+    constructorError = true;
+    expectRollback();
+    constructorError = false;
+    for (const void* type : {pointeurApi.classeDonnees, vueApi.classeTextureRendu}) {
+        allocationFailure = type;
+        expectRollback();
+    }
+    allocationFailure = nullptr;
+    for (void* object : {static_cast<void*>(&camera), static_cast<void*>(&original), static_cast<void*>(&replacement)}) {
+        retentionFailure = object;
+        expectRollback();
+    }
+    retentionFailure = nullptr;
+    CHECK(!open() && replacement.destroyed && !handles && !view.window);
+    CHECK(cameraTarget == &original && panelTarget == &original && clear);
+    allowCreation = true;
+    CHECK(open() && !open());
+    CHECK(view.window && !IsWindowVisible(view.window) && !view.hasFrame);
+    CHECK(view.renderTarget.owned && !clear && cameraTarget == &replacement && panelTarget == &replacement);
+    const auto bounds = ZoneRenduSession(slot);
+    CHECK(bounds.largeur == 640 && bounds.hauteur == 360 && view.bytes == 640 * 360 * 4);
+    LibereVue(slot);
+    CHECK(!handles && clear && replacement.destroyed && cameraTarget == &original && panelTarget == &original);
+
+    Texture borrowed{320, 200, false};
+    cameraTarget = panelTarget = &borrowed;
+    retentionFailure = &borrowed;
+    CHECK(!open() && !handles && !view.window && !borrowed.destroyed);
+    retentionFailure = nullptr;
+    CHECK(open() && !view.renderTarget.owned && view.textureHandle == &borrowed);
+    CHECK(view.bytes == 320 * 200 * 4 && clear);
+    LibereVue(slot);
+    CHECK(!handles && cameraTarget == &borrowed && panelTarget == &borrowed && !borrowed.destroyed);
+    sessionsPubliees[slot].store(nullptr);
+    SetOfflineSurface(nullptr);
+    CHECK(DestroyWindow(surface));
+}
+
+void CheckFrameDelivery() {
+    auto frame = SetupFrame();
+    InstallReadbacks();
+    panelTarget = nullptr;
+    ActualiseVue(slot, frame);
+    CHECK(cameraOn && view.doitRendreTrame && panelTarget == &original);
+    captures[0].ready = false;
+    for (size_t i = 0; i < MAX_READBACKS; ++i) TermineRenduVue(slot);
+    CHECK(requested == 3 && renderCount == 3);
+    ActualiseVue(slot, frame);
+    CHECK(!cameraOn && !view.doitRendreTrame && !copied && view.readbackCompte == MAX_READBACKS);
+    TermineRenduVue(slot);
+    CHECK(requested == 3 && renderCount == 3);
+
+    captures[0].ready = true;
+    captures[2].ready = false;
+    ActualiseVue(slot, frame);
+    CHECK(cameraOn && view.readbackCompte == 1 && copied == 1);
+    ExpectImage(captures[1]);
+    const auto firstBuffer = view.tamponAffiche;
+    TermineRenduVue(slot);
+    TermineRenduVue(slot);
+    captures[2].failed = true;
+    captures[3].layers = 2;
+    captures[4].size = bytes - 1;
+    ActualiseVue(slot, frame);
+    CHECK(!view.readbackCompte && view.tamponAffiche == firstBuffer && copied == 1);
+    ExpectImage(captures[1]);
+
+    TermineRenduVue(slot);
+    frame.presentation.render.reset();
+    ActualiseVue(slot, frame);
+    CHECK(!cameraOn && cameraChanges == 4 && view.tamponAffiche != firstBuffer && copied == 2);
+    ExpectImage(captures[5]);
+    frame.presentation.render.set();
+    ActualiseVue(slot, frame);
+    original.w += 1;
+    TermineRenduVue(slot);
+    CHECK(view.lectureEnEchec && requested == 6);
+    ActualiseVue(slot, frame);
+    CHECK(!view.window && !view.textureHandle && !view.tampons[0].pixels && !view.tampons[1].pixels);
+    CHECK(!original.destroyed && releasedOld == 1);
+}
+
+void CheckResizeRecovery() {
+    const auto frame = SetupFrame();
+    SetPresenterStatus(false, 12);
+    amorcages[slot].texture = &original;
+    vueApi.typeAppareilGraphique = [](const void*) { return DIRECT3D12; };
+    pointeurApi.alloueObjet = [](const void*) -> void* {
+        replacement = {};
+        return &replacement;
+    };
+    vueApi.construitTexture = [](void* obj, int w, int h, int depth, const void*) {
+        CHECK(obj == &replacement && depth == 24);
+        replacement.w = w;
+        replacement.h = h;
+    };
+    vueApi.creeTexture = [](void*, const void*) { return allowCreation; };
+    vueApi.keep = [](void* obj, bool) { return allowRetention ? obj : nullptr; };
+    const auto resize = [&frame] {
+        SendMessageW(view.window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(800, 450));
+        view.dernierResizeClientMs = GetTickCount64() - 500;
+        ActualiseVue(slot, frame);
+    };
+    resize();
+    CHECK(replacement.destroyed && cameraTarget == &original && view.textureHandle == &original);
+    allowCreation = true;
+    resize();
+    CHECK(replacement.destroyed && panelTarget == &original && !view.textureRemplaceeHandle);
+    allowRetention = true;
+    resize();
+    CHECK(!replacement.destroyed && replacement.w == 800 && replacement.h == 450);
+    CHECK(view.bytes == 800 * 450 * 4 && view.textureHandle == &replacement);
+    CHECK(cameraTarget == &replacement && panelTarget == &replacement && amorcages[slot].texture == &replacement);
+    CHECK(view.textureRemplaceeHandle == &original && !original.destroyed && !releasedOld);
+    CHECK(view.dernieresImagesPresentees == 12);
+    view.libereTextureRemplaceeMs = 0;
+    ActualiseVue(slot, frame);
+    CHECK(original.destroyed && releasedOld == 1 && !view.textureRemplaceeHandle);
+
+    SetPresenterStatus(true, 12);
+    ActualiseVue(slot, frame);
+    CHECK(view.initD3D12Differee && view.recuperationsD3D12 == 1 && !EtatPresentationD3D12(slot).active);
+    // Force the recovery deadline without sleeps, with the graphics device unavailable.
+    vueApi.typeAppareilGraphique = [](const void*) { return 0; };
+    view.prochainEssaiD3D12Ms = UINT64_MAX;
+    TermineRenduVue(slot);
+    CHECK(!view.essaisInitD3D12);
+    for (unsigned attempt = 1; attempt <= 15; ++attempt) {
+        view.prochainEssaiD3D12Ms = 0;
+        TermineRenduVue(slot);
+        CHECK(view.essaisInitD3D12 == attempt && view.initD3D12Differee == (attempt < 15));
+        if (attempt < 15) CHECK(view.prochainEssaiD3D12Ms != 0);
+    }
+    CHECK(view.journaliseEchecD3D12 && !view.lectureEnEchec && view.window);
+    vueApi.typeAppareilGraphique = [](const void*) { return DIRECT3D12; };
+    view.recuperationsD3D12 = 8;
+    SetPresenterStatus(true, 12);
+    ActualiseVue(slot, frame);
+    CHECK(!view.initD3D12Differee && !EtatPresentationD3D12(slot).active);
+    LibereVue(slot);
+    CHECK(releasedOld == 1);
+}
+
+HWND MakeWarpWindow() {
+    view.bitmap.bmiHeader.biWidth = 16;
+    view.bitmap.bmiHeader.biHeight = 8;
+    return MakeWindow();
+}
+
+void CheckResizeBurst() {
+    const auto frame = SetupFrame(WS_OVERLAPPEDWINDOW);
+    display.window = view.window;
+    SetPresenterStatus(false, 1);
+    view.renderTarget.owned = true;
+    amorcages[slot].texture = &original;
+    static std::array<Texture, 3> targets{};
+    static unsigned allocations{}, releases{};
+    pointeurApi.alloueObjet = [](const void*) -> void* {
+        CHECK(allocations < targets.size());
+        return &targets[allocations++];
+    };
+    vueApi.construitTexture = [](void* item, int w, int h, int depth, const void*) {
+        CHECK(depth == 24);
+        *static_cast<Texture*>(item) = {w, h, false};
+    };
+    vueApi.creeTexture = [](void*, const void*) { return true; };
+    vueApi.keep = [](void* item, bool) { return item; };
+    vueApi.release = [](void* item) {
+        if (item == &original) ++releasedOld;
+        for (auto& target : targets) {
+            if (item == &target) {
+                CHECK(target.destroyed);
+                ++releases;
+            }
+        }
+    };
+    auto advance = [&](unsigned elapsed) {
+        display.now += elapsed;
+        ActualiseVue(slot, frame);
+    };
+    auto expectTexture = [](Texture& texture, int w, int h) {
+        CHECK(!texture.destroyed && texture.w == w && texture.h == h);
+        CHECK(cameraTarget == &texture && panelTarget == &texture && view.textureHandle == &texture);
+        CHECK(amorcages[slot].texture == &texture && view.bytes == static_cast<size_t>(w) * h * 4);
+        CHECK(view.bitmap.bmiHeader.biWidth == w && HauteurVue(slot) == h);
+    };
+    auto clickCenter = [](float x, float y) {
+        const auto& r = display.frame;
+        const LPARAM center = MAKELPARAM((r.right - r.left) / 2, (r.bottom - r.top) / 2);
+        view.donneesPointeurHandle = &view;
+        view.nombreEntrees = 0;
+        SendMessageW(view.window, WM_LBUTTONDOWN, MK_LBUTTON, center);
+        SendMessageW(view.window, WM_LBUTTONUP, 0, center);
+        CHECK(view.nombreEntrees == 2 && !display.capture);
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK(view.entrees[i].position.x == x && view.entrees[i].position.y == y);
+        }
+        view.donneesPointeurHandle = nullptr;
+    };
+
+    display.resize({0, 0, 319, 200});
+    advance(350);
+    display.resize({0, 0, 320, 199});
+    advance(350);
+    CHECK(!allocations);
+    display.resize({0, 0, 320, 200});
+    display.resize({}, SIZE_MINIMIZED);
+    advance(500);
+    CHECK(!allocations);
+    ExpectSwapTarget(slot, 320, 200);
+    display.resize({0, 0, 320, 200});
+    advance(349);
+    CHECK(!allocations);
+    advance(1);
+    expectTexture(targets[0], 320, 200);
+    CHECK(allocations == 1 && view.textureRemplaceeHandle == &original);
+
+    display.dpi(144, {-1600, -180, -400, 720});
+    advance(499);
+    CHECK(!original.destroyed && !releasedOld && allocations == 1);
+    clickCenter(160, 100);
+    advance(1);
+    CHECK(original.destroyed && releasedOld == 1 && allocations == 2);
+    expectTexture(targets[1], 1200, 900);
+    CHECK(view.textureRemplaceeHandle == &targets[0]);
+    clickCenter(600, 450);
+    display.resize(display.frame);
+    advance(500);
+    CHECK(targets[0].destroyed && releases == 1 && allocations == 2);
+    CHECK(!view.textureRemplaceeHandle);
+
+    for (int step = 0; step < 128; ++step) {
+        const int x = -1600 + step * 16;
+        display.resize({x, 0, x + 1200 + step, 900 - step});
+        if (step == 96) display.dpi(96, {32, 32, 832, 632});
+        advance(16);
+        CHECK(allocations == 2 && !targets[1].destroyed);
+    }
+    display.resize({0, 0, 7680, 4320}, SIZE_MAXIMIZED);
+    ExpectSwapTarget(slot, 7680, 4320);
+    advance(349);
+    expectTexture(targets[1], 1200, 900);
+    advance(1);
+    expectTexture(targets[2], 3840, 2160);
+    clickCenter(1920, 1080);
+    CHECK(allocations == 3 && !targets[1].destroyed);
+    display.resize({0, 0, 0, 0});
+    ExpectSwapTarget(slot, 0, 0);
+    CHECK(view.cibleLargeurClient == 7680 && view.cibleHauteurClient == 4320);
+    LibereVue(slot, false);
+    CHECK(targets[1].destroyed && targets[2].destroyed && releases == 3 && releasedOld == 1);
+    CHECK(!view.window && !view.textureHandle && !view.textureRemplaceeHandle);
+    display = {};
+}
+
+void CheckDisplayChanges() {
+    HWND window = MakeWindow(WS_OVERLAPPEDWINDOW);
+    // Let Windows compute the actual client area before switching to virtual monitors.
+    CHECK(::SetWindowPos(window, nullptr, 0, 0, 692, 470, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    RECT client{};
+    CHECK(::GetClientRect(window, &client));
+    CHECK(client.right > 0 && client.bottom > 0 && client.right < 692 && client.bottom < 470);
+    ExpectSwapTarget(slot, client.right, client.bottom);
+    CHECK(view.cibleLargeurClient == static_cast<unsigned>(client.right));
+    CHECK(view.cibleHauteurClient == static_cast<unsigned>(client.bottom));
+
+    const HWND sibling = MakeWindow(WS_POPUP, 2);
+    SendMessageW(sibling, WM_SIZE, SIZE_RESTORED, MAKELPARAM(1024, 768));
+    display.window = window;
+    display.resize(display.primary.rcWork, SIZE_MAXIMIZED);
+    display.displayChanged();
+    CHECK(!display.moves);
+    display.dpi(144, display.secondary.rcWork);
+    display.expect(display.secondary.rcWork);
+    ExpectSwapTarget(slot, 2560, 1392);
+    display.displayChanged();
+    CHECK(display.moves == 1 && display.maximized);
+    display.resize({-1600, -180, -400, 720});
+    ExpectSwapTarget(slot, 1200, 900);
+    display.resize({}, SIZE_MINIMIZED);
+    display.connected = false;
+    display.displayChanged();
+    display.dpi(96, {80, 60, 880, 660});
+    CHECK(display.moves == 1);
+    ExpectSwapTarget(slot, 1200, 900);
+    display.resize(display.frame);
+    display.displayChanged();
+    display.expect({360, 70, 1560, 970});
+    display.connected = true;
+    display.displayChanged();
+    CHECK(display.moves == 2);
+    display.dpi(96, {80, 60, 880, 660});
+    display.expect({80, 60, 880, 660});
+    ExpectSwapTarget(slot, 800, 600);
+    CHECK(DestroyWindow(window));
+
+    display = {};
+    display.window = MakeWindow();
+    const auto previousMonitor = display.secondary.rcMonitor;
+    display.secondary.rcMonitor = {INT32_MIN, -360, 0, 1080};
+    display.dpi(144, {-1700, -300, -500, 600});
+    CHECK(!display.moves);
+    display.secondary.rcMonitor = previousMonitor;
+    display.dpi(144, {-1700, -300, -500, 600});
+    display.expect(display.secondary.rcMonitor);
+    ExpectSwapTarget(slot, 2560, 1440);
+    display.secondary.rcMonitor = {-1440, -1480, 0, 1080};
+    display.secondary.rcWork = {-1440, -1480, 0, 1040};
+    display.displayChanged();
+    display.expect(display.secondary.rcMonitor);
+    ExpectSwapTarget(slot, 1440, 2560);
+    display.connected = false;
+    display.displayChanged();
+    display.expect(display.primary.rcMonitor);
+    ExpectSwapTarget(slot, 1920, 1080);
+    display.displayChanged();
+    CHECK(display.moves == 3);
+    ExpectSwapTarget(2, 1024, 768);
+    CHECK(vues[2].cibleLargeurClient == 1024 && vues[2].cibleHauteurClient == 768);
+    SendMessageW(sibling, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(2560, 1440));
+    ExpectSwapTarget(2, 2560, 1440);
+    ExpectSwapTarget(slot, 1920, 1080);
+    CHECK(DestroyWindow(view.window));
+    display = {};
+    CHECK(!view.window && vues[2].window == sibling && IsWindow(sibling));
+    CHECK(DestroyWindow(sibling));
+}
+
+void CheckDpiInput() {
+    SetupFrame(WS_OVERLAPPEDWINDOW);
+    display.window = view.window;
+    view.donneesPointeurHandle = &view;
+    CHECK(AssureTamponsDib(slot));
+    auto* pixels = static_cast<std::uint32_t*>(view.tampons[view.tamponAffiche].pixels);
+    std::fill_n(pixels, width * height, 0x0000ff00u);
+    pixels[width + 2] = 0x00ff00ffu;
+
+    auto verify = [](int x, int y, int marginX, int marginY) {
+        RECT bounds{};
+        CHECK(GetClientRect(view.window, &bounds));
+        HDC dc = CreateCompatibleDC(nullptr);
+        CHECK(dc);
+        HBITMAP image = CreateBitmap(bounds.right, bounds.bottom, 1, 32, nullptr);
+        CHECK(image);
+        HGDIOBJ previous = SelectObject(dc, image);
+        CHECK(previous);
+        PeintImageVue(slot, dc, bounds, true);
+        CHECK(GetPixel(dc, x, y) == RGB(255, 0, 255));
+        CHECK(GetPixel(dc, marginX, marginY) == RGB(0, 0, 0));
+        CHECK(SelectObject(dc, previous) == image);
+        CHECK(DeleteObject(image) && DeleteDC(dc));
+
+        view.nombreEntrees = 0;
+        SendMessageW(view.window, WM_LBUTTONDOWN, 0, MAKELPARAM(marginX, marginY));
+        CHECK(!display.capture && !view.nombreEntrees);
+        SendMessageW(view.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        CHECK(display.capture == view.window);
+        SendMessageW(view.window, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        CHECK(!display.capture);
+        SendMessageW(view.window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA),
+                     MAKELPARAM(display.frame.left + x, display.frame.top + y));
+        CHECK(view.nombreEntrees == 3 && view.entrees[0].type == Entree::Appui);
+        CHECK(view.entrees[1].type == Entree::Relache && view.entrees[2].type == Entree::Molette);
+        for (size_t i = 0; i < 3; ++i) {
+            const auto p = view.entrees[i].position;
+            CHECK(static_cast<int>(p.x) == 2 && static_cast<int>(p.y) == 1);
+        }
+    };
+    display.dpi(96, {60, 80, 860, 680});
+    verify(250, 250, 400, 99);
+    display.dpi(144, {-1600, -300, -400, 600});
+    verify(375, 375, 600, 750);
+    // A wide client switches the black bars to the sides. Wheel coordinates are signed screen pixels.
+    display.dpi(192, {-2300, -350, -700, 50});
+    verify(650, 150, 399, 200);
+    display.dpi(96, {60, 80, 860, 680});
+    verify(250, 250, 400, 500);
+    CHECK(display.moves == 4 && !view.boutonsWin32);
+    view.nombreEntrees = 0;
+    SendMessageW(view.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(250, 250));
+    display.dpi(144, {-1600, -300, -400, 600});
+    CHECK(display.capture == view.window && view.boutonsWin32 == 1);
+    SendMessageW(view.window, WM_LBUTTONUP, 0, MAKELPARAM(375, 375));
+    CHECK(!display.capture && !view.boutonsWin32 && view.nombreEntrees == 2);
+    CHECK(view.entrees[0].type == Entree::Appui && view.entrees[1].type == Entree::Relache);
+    CHECK(view.entrees[0].position.x == 2.5f && view.entrees[0].position.y == 1.5f);
+    CHECK(view.entrees[1].position.x == 2.5f && view.entrees[1].position.y == 1.5f);
+    view.donneesPointeurHandle = nullptr;
+    LibereVue(slot, false);
+    CHECK(!view.window && !view.tampons[0].pixels && !view.tampons[1].pixels);
+    display = {};
+}
+
+void CheckWindowEvents() {
+    const auto window = MakeWindow();
+    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(900, 600));
+    SendMessageW(window, WM_SIZE, SIZE_MINIMIZED, 0);
+    CHECK(view.cibleLargeurClient == 900 && view.cibleHauteurClient == 600);
+    view.boutonsWin32 = 1;
+    view.surveilleSortie = true;
+    SendMessageW(window, WM_MOUSELEAVE, 0, 0);
+    CHECK(!view.nombreEntrees && !view.surveilleSortie);
+    SendMessageW(window, WM_CAPTURECHANGED, 0, 0);
+    SendMessageW(window, WM_CAPTURECHANGED, 0, 0);
+    CHECK(view.nombreEntrees == 1 && view.entrees[0].type == Entree::Annule && !view.boutonsWin32);
+    view.surveilleSortie = true;
+    SendMessageW(window, WM_MOUSELEAVE, 0, 0);
+    CHECK(view.nombreEntrees == 2 && view.entrees[1].type == Entree::Quitte);
+    view.boutonsWin32 = view.boutonsUnity = 1;
+    view.positionUnityConnue = view.champTexteActif = view.dernierPointClientConnu = true;
+    view.nombreEntreesClavierUi = 3;
+    view.dernierePositionWin32 = {19, 21};
+    claviers[slot].nombreTouches = 2;
+    claviers[slot].evenement.etat[0] = 4;
+    SendMessageW(window, WM_KILLFOCUS, 0, 0);
+    CHECK(view.nombreEntrees == 2 && view.entrees[0].type == Entree::Annule && view.entrees[1].type == Entree::Quitte);
+    CHECK(view.entrees[0].position.x == 19 && view.entrees[1].position.y == 21);
+    CHECK(!view.nombreEntreesClavierUi && !view.champTexteActif && !view.dernierPointClientConnu);
+    CHECK(!claviers[slot].nombreTouches && claviers[slot].efface && !view.boutonsWin32);
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    CHECK(!IsWindow(window) && !view.window);
+}
+
+} // namespace shared_engine
