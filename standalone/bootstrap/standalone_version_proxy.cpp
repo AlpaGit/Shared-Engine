@@ -321,20 +321,23 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR dataDir, LPWSTR cmdLine, int s
     wchar_t executable[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
     if (length && length < MAX_PATH && payload.ReadFromEnvironment()) {
-        shared_engine::OpenJournal();
         const auto& config = shared_engine::GetHostConfig();
         auto target = background_host::ConnectOrClaim(executable, payload.View(), config.hotAttachPipeName,
                                                       config.hotAttachMutexName, shared_engine::moduleHandle);
         if (target.claim) {
+            shared_engine::OpenJournal();
             if (const auto code = RunFirstHost(inst, dataDir, cmdLine, executable, payload)) return *code;
             target.claim.reset();
         }
         payload.Clear();
         if (target.attached.serverProcess) {
+            // Relay-only launcher processes hand off their account to the active host and wait;
+            // keep the diagnostic directory clean by avoiding empty per-relay log files.
             SetEnvironmentVariableA("ZAAP_HASH", nullptr);
             hot_attach::WaitForServerExit(target.attached);
             return 0;
         }
+        shared_engine::OpenJournal();
         if (target.attached.unconfirmed) {
             shared_engine::Log("hot_attach=unconfirmed");
             return ERROR_TIMEOUT;
