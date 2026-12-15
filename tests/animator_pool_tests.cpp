@@ -1,6 +1,9 @@
 #include "world/animator_pool.h"
+#include "sessions/layer_state.h"
 #include "test_check.h"
+#include <cmath>
 #include <iterator>
+#include <limits>
 
 int main() {
     using namespace shared_engine;
@@ -38,4 +41,102 @@ int main() {
             CHECK(AnimatorWorkerSleepThreshold(i) > AnimatorWorkerSleepThreshold(i - 1));
         }
     }
+
+    // SessionDeCouche is the exact inverse of CoucheSession for all secondary slots.
+    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
+        const int layer = CoucheSession(s);
+        CHECK(EstCoucheSecondaire(layer));
+        CHECK(SessionDeCouche(layer) == s);
+    }
+    CHECK(SessionDeCouche(0) == 0);
+    CHECK(SessionDeCouche(PREMIERE_COUCHE_SECONDAIRE - 1) == 0);
+    CHECK(SessionDeCouche(31) == 0);
+
+    // Animator2D pacing: unrendered secondary view holds looping animators below 1 step,
+    // then advances cleanly by 1 pre-buffered frame on its next rendered frame (16.67 ms later).
+    Animator2DPacingInput base{};
+    base.now = 100.0f;
+    base.lastFrameTime = 99.90f; // 100 ms elapsed at 25 FPS (40 ms/frame -> delta=2)
+    base.frameRate = 25;
+    base.currentFrame = 4;
+    base.frameCount = 20;
+    base.bufferState = Animator2DBufferState::Pending;
+    base.storedFrameIndex = 5;
+    base.sessionRendered = false;
+    base.looping = true;
+    base.initialized = true;
+    base.active = true;
+
+    const auto held = ComputeAnimator2DPacing(base);
+    CHECK(held.action == Animator2DPacingAction::HoldUnrendered);
+    const float frameDuration = 1.0f / 25.0f;
+    CHECK(static_cast<int>((base.now - held.adjustedLastFrameTime) / frameDuration) == 0);
+
+    // Next frame 16.67 ms later when the view IS rendered: deltaFrames == 1 (hits Pending buffer).
+    Animator2DPacingInput nextRendered = base;
+    nextRendered.sessionRendered = true;
+    nextRendered.now = base.now + (1.0f / 60.0f);
+    nextRendered.lastFrameTime = held.adjustedLastFrameTime;
+    CHECK(static_cast<int>((nextRendered.now - nextRendered.lastFrameTime) / frameDuration) == 1);
+    CHECK(ComputeAnimator2DPacing(nextRendered).action == Animator2DPacingAction::None);
+
+    // Unrendered view with elapsed below hold fraction needs no write.
+    Animator2DPacingInput freshUnrendered = base;
+    freshUnrendered.lastFrameTime = base.now - 0.010f;
+    CHECK(ComputeAnimator2DPacing(freshUnrendered).action == Animator2DPacingAction::None);
+
+    // Rendered view after a lag spike (130 ms -> deltaFrames=3) with Pending next frame:
+    // clamps step to exactly 1 frame so Compute hits ApplyBufferedFrame instead of ComputeUnbufferedFrame.
+    Animator2DPacingInput spikeRendered = base;
+    spikeRendered.sessionRendered = true;
+    spikeRendered.lastFrameTime = base.now - 0.130f;
+    const auto clamped = ComputeAnimator2DPacing(spikeRendered);
+    CHECK(clamped.action == Animator2DPacingAction::ClampToBufferedStep);
+    CHECK(static_cast<int>((spikeRendered.now - clamped.adjustedLastFrameTime) / frameDuration) == 1);
+
+    // Wrap-around check: last frame of loop (19) wraps next buffered frame to 0.
+    Animator2DPacingInput wrap = spikeRendered;
+    wrap.currentFrame = 19;
+    wrap.storedFrameIndex = 0;
+    CHECK(ComputeAnimator2DPacing(wrap).action == Animator2DPacingAction::ClampToBufferedStep);
+    wrap.storedFrameIndex = 1;
+    CHECK(ComputeAnimator2DPacing(wrap).action == Animator2DPacingAction::None);
+
+    // Must not clamp if buffer is not Pending (Ready/Running) or if animation is non-looping / transitioning.
+    Animator2DPacingInput notBuffered = spikeRendered;
+    notBuffered.bufferState = Animator2DBufferState::Ready;
+    CHECK(ComputeAnimator2DPacing(notBuffered).action == Animator2DPacingAction::None);
+    notBuffered.bufferState = Animator2DBufferState::Running;
+    CHECK(ComputeAnimator2DPacing(notBuffered).action == Animator2DPacingAction::None);
+
+    Animator2DPacingInput oneShot = base;
+    oneShot.looping = false;
+    CHECK(ComputeAnimator2DPacing(oneShot).action == Animator2DPacingAction::None);
+    oneShot.sessionRendered = true;
+    CHECK(ComputeAnimator2DPacing(oneShot).action == Animator2DPacingAction::None);
+
+    Animator2DPacingInput transitioning = base;
+    transitioning.hasPendingAnimation = true;
+    CHECK(ComputeAnimator2DPacing(transitioning).action == Animator2DPacingAction::None);
+
+    Animator2DPacingInput forced = base;
+    forced.forceRefresh = true;
+    CHECK(ComputeAnimator2DPacing(forced).action == Animator2DPacingAction::None);
+
+    Animator2DPacingInput inactive = base;
+    inactive.active = false;
+    CHECK(ComputeAnimator2DPacing(inactive).action == Animator2DPacingAction::None);
+
+    Animator2DPacingInput badTime = base;
+    badTime.now = std::numeric_limits<float>::quiet_NaN();
+    CHECK(ComputeAnimator2DPacing(badTime).action == Animator2DPacingAction::None);
+
+    // High uptime precision safety (28 hours = ~100000 s, 60 FPS animation): still never advances while held.
+    Animator2DPacingInput highUptime = base;
+    highUptime.now = 100000.0f;
+    highUptime.lastFrameTime = 99999.0f;
+    highUptime.frameRate = 60;
+    const auto highHeld = ComputeAnimator2DPacing(highUptime);
+    CHECK(highHeld.action == Animator2DPacingAction::HoldUnrendered);
+    CHECK(static_cast<int>((highUptime.now - highHeld.adjustedLastFrameTime) / (1.0f / 60.0f)) <= 0);
 }

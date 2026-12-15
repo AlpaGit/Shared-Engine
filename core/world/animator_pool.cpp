@@ -1,11 +1,15 @@
 #include "world/animator_pool.h"
 #include "runtime/runtime_state.h"
 #include "presentation/view_state.h"
+#include "sessions/layer_state.h"
+#include "world/world_state.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace shared_engine {
 
@@ -62,6 +66,40 @@ struct ApiPoolAnimator2D {
     void (*calculeBuffer)(void*, std::int32_t, void*, const void*);
 };
 
+struct ApiPacingAnimator2D {
+    const char* (*fieldGetName)(const void*);
+    bool (*classIsSubclassOf)(void*, void*, bool);
+    float (*timeGetTime)(const void*);
+
+    void* classeAnimator2D;
+    void* classeAnimator2DRenderer;
+    void* champListeAnimators;
+
+    size_t offListItems;
+    size_t offListSize;
+
+    size_t offDefFrameRate;
+    size_t offAnimInstance;
+    size_t offInstanceFrameCount;
+
+    size_t offRendererBufferState;
+    size_t offRendererStoredFrame;
+
+    size_t offAnimDefinition;
+    size_t offAnimRenderer;
+    size_t offAnimInitialized;
+    size_t offAnimForceRefresh;
+    size_t offAnimPaused;
+    size_t offAnimCurrentFrame;
+    size_t offAnimCurrent;
+    size_t offAnimLastFrameTime;
+    size_t offAnimPending;
+    size_t offAnimLoop;
+    size_t offAnimFreezeAtZero;
+    size_t offAnimActive;
+    size_t offAnimSuspended;
+};
+
 struct WorkerElastiqueAnimator {
     unsigned index;
     int seuilSommeil;
@@ -71,12 +109,43 @@ struct WorkerElastiqueAnimator {
 };
 
 ApiPoolAnimator2D apiPoolAnimator{};
+ApiPacingAnimator2D apiPacingAnimator{};
 bool apiPoolAnimatorPrete = false;
+bool apiPacingAnimatorPrete = false;
+bool pacingJournalise = false;
 void* dernierCtsAnimator = nullptr;
 std::uint64_t dernierControleDemarrageMs = 0;
 unsigned nbWorkersElastiques = 0;
 HANDLE eventArretWorkers = nullptr;
 std::array<WorkerElastiqueAnimator, MaxOverrideAnimatorWorkers> workersElastiques{};
+
+bool PacingAnimatorDesactiveParEnv() {
+    char buf[16]{};
+    const DWORD n = GetEnvironmentVariableA("SHARED_ANIMATOR2D_PACING", buf, sizeof(buf));
+    return n == 1 && buf[0] == '0';
+}
+
+template <typename T>
+T ReadFieldRaw(const void* obj, size_t offset) noexcept {
+    T value{};
+    std::memcpy(&value, static_cast<const std::uint8_t*>(obj) + offset, sizeof(T));
+    return value;
+}
+
+template <typename T>
+void WriteFieldRaw(void* obj, size_t offset, T value) noexcept {
+    std::memcpy(static_cast<std::uint8_t*>(obj) + offset, &value, sizeof(T));
+}
+
+bool EstClasseListeGenerique(void* klass) {
+    if (!klass) return false;
+    const char* name = api.classGetName(klass);
+    return name && std::strncmp(name, "List`1", 6) == 0;
+}
+
+bool EstBackingField(const char* name) {
+    return name && std::strstr(name, "k__BackingField") != nullptr;
+}
 
 std::optional<unsigned> LitSurchargeWorkersAnimator() {
     char buf[32]{};
@@ -289,12 +358,218 @@ const void* TrouveMethodeComputeBuffer(void* classeAnimator, void* classeInt32, 
     return trouve;
 }
 
+bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnimator, void* classeInt32) {
+    apiPacingAnimator = {};
+    apiPacingAnimatorPrete = false;
+    pacingJournalise = false;
+
+    if (PacingAnimatorDesactiveParEnv()) {
+        Log("animator2d_pacing=disabled");
+        return false;
+    }
+
+    if (!Resolve(jeu, "il2cpp_field_get_name", apiPacingAnimator.fieldGetName)
+        || !Resolve(jeu, "il2cpp_class_is_subclass_of", apiPacingAnimator.classIsSubclassOf)) {
+        return false;
+    }
+
+    void* classeTime = FindClass("UnityEngine", "Time");
+    void* classeDef = FindClass("Ankama.Animations", "AnimatedObjectDefinition");
+    void* classeAnimation = FindClass("Ankama.Animations", "Animation");
+    void* classeRenderer = FindClass("Ankama.Animations.Rendering", "Animator2DRenderer");
+    void* classeIRenderer = FindClass("Ankama.Animations.Rendering", "IAnimator2DRenderer");
+    void* classeBoolean = FindClass("System", "Boolean");
+    void* classeSingle = FindClass("System", "Single");
+    void* classeUInt16 = FindClass("System", "UInt16");
+    if (!classeTime || !classeDef || !classeAnimation || !classeRenderer || !classeIRenderer
+        || !classeBoolean || !classeSingle || !classeUInt16) {
+        return false;
+    }
+    if (!BindMethod(classeTime, "get_time", 0, apiPacingAnimator.timeGetTime)) {
+        return false;
+    }
+
+    // Bind non-obfuscated fields on AnimatedObjectDefinition, Animation, Animator2DRenderer.
+    void* fDefFrameRate = api.classGetFieldFromName(classeDef, "defaultFrameRate");
+    void* fAnimInstance = api.classGetFieldFromName(classeAnimation, "instance");
+    void* fAnimDef = api.classGetFieldFromName(classeAnimator, "definition");
+    void* fBufState = api.classGetFieldFromName(classeRenderer, "m_bufferState");
+    void* fStoredFrame = api.classGetFieldFromName(classeRenderer, "m_storedFrameIndex");
+    if (!fDefFrameRate || !fAnimInstance || !fAnimDef || !fBufState || !fStoredFrame) {
+        return false;
+    }
+
+    // First UInt16 instance field on Animation.instance holds the animation frame count.
+    void* classeInstance = vueApi.classFromType(apiPoolAnimator.fieldGetType(fAnimInstance));
+    if (!classeInstance) return false;
+    bool hasFrameCount = false;
+    size_t offFrameCount = 0;
+    {
+        void* iter = nullptr;
+        while (void* field = apiPoolAnimator.classGetFields(classeInstance, &iter)) {
+            const int flags = apiPoolAnimator.fieldGetFlags(field);
+            if ((flags & IL2CPP_FIELD_ATTR_STATIC) != 0) continue;
+            void* fclass = vueApi.classFromType(apiPoolAnimator.fieldGetType(field));
+            if (fclass != classeUInt16) continue;
+            const size_t off = apiPoolAnimator.fieldGetOffset(field);
+            if (!hasFrameCount || off < offFrameCount) {
+                offFrameCount = off;
+                hasFrameCount = true;
+            }
+        }
+    }
+    if (!hasFrameCount) return false;
+
+    // Locate the master active-animator List<Animator2D> on the manager (the lower-offset of the two static lists).
+    void* champListeMaitre = nullptr;
+    void* classeListeMaitre = nullptr;
+    size_t offListeMaitre = 0;
+    unsigned nbListes = 0;
+    {
+        void* iter = nullptr;
+        while (void* field = apiPoolAnimator.classGetFields(classeGestionnaire, &iter)) {
+            const int flags = apiPoolAnimator.fieldGetFlags(field);
+            if ((flags & IL2CPP_FIELD_ATTR_STATIC) == 0 || (flags & IL2CPP_FIELD_ATTR_LITERAL) != 0) continue;
+            void* fclass = vueApi.classFromType(apiPoolAnimator.fieldGetType(field));
+            if (!EstClasseListeGenerique(fclass)) continue;
+            const size_t off = apiPoolAnimator.fieldGetOffset(field);
+            ++nbListes;
+            if (!champListeMaitre || off < offListeMaitre) {
+                champListeMaitre = field;
+                classeListeMaitre = fclass;
+                offListeMaitre = off;
+            }
+        }
+    }
+    if (nbListes != 2 || !champListeMaitre || !classeListeMaitre) return false;
+    void* fListItems = api.classGetFieldFromName(classeListeMaitre, "_items");
+    void* fListSize = api.classGetFieldFromName(classeListeMaitre, "_size");
+    if (!fListItems || !fListSize) return false;
+
+    // Structurally identify the Animator2D runtime state fields (reject ambiguous matches).
+    struct FieldInfo {
+        size_t offset;
+        const char* name;
+        void* klass;
+    };
+    std::vector<FieldInfo> fields;
+    {
+        void* iter = nullptr;
+        while (void* field = apiPoolAnimator.classGetFields(classeAnimator, &iter)) {
+            const int flags = apiPoolAnimator.fieldGetFlags(field);
+            if ((flags & IL2CPP_FIELD_ATTR_STATIC) != 0) continue;
+            const void* ftype = apiPoolAnimator.fieldGetType(field);
+            void* fclass = ftype ? vueApi.classFromType(ftype) : nullptr;
+            const char* fname = apiPacingAnimator.fieldGetName(field);
+            fields.push_back({apiPoolAnimator.fieldGetOffset(field), fname ? fname : "", fclass});
+        }
+    }
+    std::sort(fields.begin(), fields.end(),
+              [](const FieldInfo& a, const FieldInfo& b) { return a.offset < b.offset; });
+
+    size_t offRenderer = 0;
+    unsigned nRenderer = 0;
+    for (const auto& f : fields) {
+        if (f.klass == classeIRenderer) {
+            offRenderer = f.offset;
+            ++nRenderer;
+        }
+    }
+    if (nRenderer != 1) return false;
+
+    size_t offBool5 = 0;
+    unsigned nBool5 = 0;
+    for (size_t i = 0; i + 5 <= fields.size(); ++i) {
+        bool ok = true;
+        for (size_t k = 0; k < 5; ++k) {
+            if (fields[i + k].klass != classeBoolean || fields[i + k].offset != fields[i].offset + k) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            offBool5 = fields[i].offset;
+            ++nBool5;
+        }
+    }
+    if (nBool5 != 1) return false;
+
+    size_t offCurrentFrame = 0;
+    size_t offCurrentAnim = 0;
+    size_t offLastFrameTime = 0;
+    size_t offPendingAnim = 0;
+    unsigned nAnimPair = 0;
+    for (size_t i = 2; i + 2 < fields.size(); ++i) {
+        if (fields[i].klass == classeAnimation
+            && fields[i + 1].klass == classeSingle
+            && fields[i + 2].klass == classeAnimation
+            && fields[i - 2].klass == classeInt32) {
+            offCurrentFrame = fields[i - 2].offset;
+            offCurrentAnim = fields[i].offset;
+            offLastFrameTime = fields[i + 1].offset;
+            offPendingAnim = fields[i + 2].offset;
+            ++nAnimPair;
+        }
+    }
+    if (nAnimPair != 1) return false;
+
+    size_t offBool4 = 0;
+    unsigned nBool4 = 0;
+    for (size_t i = 0; i + 5 < fields.size(); ++i) {
+        bool ok = true;
+        for (size_t k = 0; k < 4; ++k) {
+            if (fields[i + k].klass != classeBoolean
+                || fields[i + k].offset != fields[i].offset + k
+                || !EstBackingField(fields[i + k].name)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok && fields[i + 4].klass == classeSingle
+            && fields[i + 5].klass == classeSingle
+            && std::strcmp(fields[i + 5].name, "filtersQuality") == 0) {
+            offBool4 = fields[i].offset;
+            ++nBool4;
+        }
+    }
+    if (nBool4 != 1) return false;
+
+    apiPacingAnimator.classeAnimator2D = classeAnimator;
+    apiPacingAnimator.classeAnimator2DRenderer = classeRenderer;
+    apiPacingAnimator.champListeAnimators = champListeMaitre;
+    apiPacingAnimator.offListItems = apiPoolAnimator.fieldGetOffset(fListItems);
+    apiPacingAnimator.offListSize = apiPoolAnimator.fieldGetOffset(fListSize);
+    apiPacingAnimator.offDefFrameRate = apiPoolAnimator.fieldGetOffset(fDefFrameRate);
+    apiPacingAnimator.offAnimInstance = apiPoolAnimator.fieldGetOffset(fAnimInstance);
+    apiPacingAnimator.offInstanceFrameCount = offFrameCount;
+    apiPacingAnimator.offRendererBufferState = apiPoolAnimator.fieldGetOffset(fBufState);
+    apiPacingAnimator.offRendererStoredFrame = apiPoolAnimator.fieldGetOffset(fStoredFrame);
+    apiPacingAnimator.offAnimDefinition = apiPoolAnimator.fieldGetOffset(fAnimDef);
+    apiPacingAnimator.offAnimRenderer = offRenderer;
+    apiPacingAnimator.offAnimInitialized = offBool5 + 1;
+    apiPacingAnimator.offAnimForceRefresh = offBool5 + 2;
+    apiPacingAnimator.offAnimPaused = offBool5 + 3;
+    apiPacingAnimator.offAnimCurrentFrame = offCurrentFrame;
+    apiPacingAnimator.offAnimCurrent = offCurrentAnim;
+    apiPacingAnimator.offAnimLastFrameTime = offLastFrameTime;
+    apiPacingAnimator.offAnimPending = offPendingAnim;
+    apiPacingAnimator.offAnimLoop = offBool4;
+    apiPacingAnimator.offAnimFreezeAtZero = offBool4 + 1;
+    apiPacingAnimator.offAnimActive = offBool4 + 2;
+    apiPacingAnimator.offAnimSuspended = offBool4 + 3;
+    apiPacingAnimatorPrete = true;
+    return true;
+}
+
 } // namespace
 
 bool LieApiPoolAnimator2D(void* jeuBrut) {
     auto jeu = static_cast<HMODULE>(jeuBrut);
     apiPoolAnimator = {};
+    apiPacingAnimator = {};
     apiPoolAnimatorPrete = false;
+    apiPacingAnimatorPrete = false;
+    pacingJournalise = false;
     dernierCtsAnimator = nullptr;
     dernierControleDemarrageMs = 0;
 
@@ -426,10 +701,128 @@ bool LieApiPoolAnimator2D(void* jeuBrut) {
             apiPoolAnimator.champQueueSize = fSize;
             apiPoolAnimator.champQueueVersion = fVer;
             apiPoolAnimatorPrete = true;
+            LiePacingAnimator2D(jeu, kl, classeAnimator, classeInt32);
             return true;
         }
     }
     return false;
+}
+
+void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
+    if (!apiPoolAnimatorPrete || !apiPacingAnimatorPrete || !apiPacingAnimator.champListeAnimators) {
+        return;
+    }
+
+    void* liste = nullptr;
+    apiPoolAnimator.fieldStaticGetValue(apiPacingAnimator.champListeAnimators, &liste);
+    if (!liste) return;
+
+    const std::int32_t taille = ReadFieldRaw<std::int32_t>(liste, apiPacingAnimator.offListSize);
+    if (taille <= 0) return;
+    void* items = ReadFieldRaw<void*>(liste, apiPacingAnimator.offListItems);
+    if (!items) return;
+
+    const std::uint32_t capacite = apiPoolAnimator.arrayLength(items);
+    const std::uint32_t compte = (std::min)(static_cast<std::uint32_t>(taille), capacite);
+    if (compte == 0) return;
+
+    const float now = apiPacingAnimator.timeGetTime(nullptr);
+    if (!std::isfinite(now) || now <= 0.0f) return;
+
+    if (!pacingJournalise) {
+        pacingJournalise = true;
+        Log("animator2d_pacing=active");
+    }
+
+    auto* const elements = reinterpret_cast<void* const*>(
+        static_cast<const std::uint8_t*>(items) + apiPoolAnimator.enteteTableau);
+    const bool peutLireCouche = apiMondePrete && apiMonde.objetComposant && apiMonde.coucheObjet;
+
+    for (std::uint32_t i = 0; i < compte; ++i) {
+        void* anim = elements[i];
+        if (!anim) continue;
+
+        const bool initialized = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimInitialized) != 0;
+        const bool active = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimActive) != 0;
+        const bool suspended = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimSuspended) != 0;
+        const bool paused = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimPaused) != 0;
+        const bool looping = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimLoop) != 0;
+        const bool freezeAtZero = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimFreezeAtZero) != 0;
+        const bool forceRefresh = ReadFieldRaw<std::uint8_t>(anim, apiPacingAnimator.offAnimForceRefresh) != 0;
+        if (!initialized || !active || suspended || paused || !looping || freezeAtZero || forceRefresh) {
+            continue;
+        }
+
+        if (ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimPending) != nullptr) continue;
+
+        void* def = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimDefinition);
+        if (!def) continue;
+        const std::int32_t frameRate = ReadFieldRaw<std::int32_t>(def, apiPacingAnimator.offDefFrameRate);
+        if (frameRate <= 0) continue;
+
+        const float lastFrameTime = ReadFieldRaw<float>(anim, apiPacingAnimator.offAnimLastFrameTime);
+        const float frameDuration = 1.0f / static_cast<float>(frameRate);
+        const float elapsed = now - lastFrameTime;
+        if (!(elapsed >= frameDuration * 0.85f) || !std::isfinite(elapsed)) continue;
+
+        void* currentAnim = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimCurrent);
+        if (!currentAnim) continue;
+        void* animInstance = ReadFieldRaw<void*>(currentAnim, apiPacingAnimator.offAnimInstance);
+        if (!animInstance) continue;
+        const std::int32_t frameCount = static_cast<std::int32_t>(
+            ReadFieldRaw<std::uint16_t>(animInstance, apiPacingAnimator.offInstanceFrameCount));
+        if (frameCount <= 1) continue;
+
+        bool sessionRendered = true;
+        if (peutLireCouche && PointeurNatifUnity(anim)) {
+            void* go = apiMonde.objetComposant(anim, nullptr);
+            if (go && PointeurNatifUnity(go)) {
+                const int couche = apiMonde.coucheObjet(go, nullptr);
+                const int slot = SessionDeCouche(couche);
+                if (EstSessionSecondaire(slot)) {
+                    sessionRendered = (masqueSessionsRendues & (1u << slot)) != 0;
+                }
+            }
+        }
+
+        Animator2DPacingInput input{};
+        input.now = now;
+        input.lastFrameTime = lastFrameTime;
+        input.frameRate = frameRate;
+        input.frameCount = frameCount;
+        input.sessionRendered = sessionRendered;
+        input.looping = looping;
+        input.initialized = initialized;
+        input.active = active;
+        input.suspended = suspended;
+        input.paused = paused;
+        input.freezeAtZero = freezeAtZero;
+        input.forceRefresh = forceRefresh;
+        input.hasPendingAnimation = false;
+
+        if (sessionRendered) {
+            if (static_cast<int>(elapsed / frameDuration) < 2) continue;
+            void* renderer = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimRenderer);
+            if (!renderer) continue;
+            void* rendClass = api.objectGetClass(renderer);
+            if (!rendClass
+                || (rendClass != apiPacingAnimator.classeAnimator2DRenderer
+                    && !apiPacingAnimator.classIsSubclassOf(
+                        rendClass, apiPacingAnimator.classeAnimator2DRenderer, false))) {
+                continue;
+            }
+            input.currentFrame = ReadFieldRaw<std::int32_t>(anim, apiPacingAnimator.offAnimCurrentFrame);
+            input.bufferState = static_cast<Animator2DBufferState>(
+                ReadFieldRaw<std::int32_t>(renderer, apiPacingAnimator.offRendererBufferState));
+            input.storedFrameIndex = ReadFieldRaw<std::int32_t>(
+                renderer, apiPacingAnimator.offRendererStoredFrame);
+        }
+
+        const auto decision = ComputeAnimator2DPacing(input);
+        if (decision.action != Animator2DPacingAction::None) {
+            WriteFieldRaw<float>(anim, apiPacingAnimator.offAnimLastFrameTime, decision.adjustedLastFrameTime);
+        }
+    }
 }
 
 void MaintientPoolAnimator2D(std::uint64_t maintenantMs) {

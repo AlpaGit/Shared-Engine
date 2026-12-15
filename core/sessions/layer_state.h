@@ -14,6 +14,7 @@ constexpr int MasqueCoucheSession(int s) { return EstSessionSecondaire(s) ? (1 <
 constexpr int PREMIERE_COUCHE_SECONDAIRE = CoucheSession(MAX_SECONDAIRES);
 constexpr int MASQUE_TOUTES_SECONDAIRES = 0x7fffffff & ~((1 << PREMIERE_COUCHE_SECONDAIRE) - 1);
 constexpr bool EstCoucheSecondaire(int couche) { return couche >= PREMIERE_COUCHE_SECONDAIRE && couche <= 30; }
+constexpr int SessionDeCouche(int couche) noexcept { return EstCoucheSecondaire(couche) ? (31 - couche) : 0; }
 constexpr std::uint64_t MasqueCullingScene(int s) { return EstSessionSecondaire(s) ? (1ULL << (s - 1)) : 0ULL; }
 
 struct DispositionInterface {
