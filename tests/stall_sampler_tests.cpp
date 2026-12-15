@@ -33,8 +33,20 @@ void SamplingPolicyEnforcesThresholdsAndCaps() {
     CHECK(!state.ShouldSample(1, 500, t + 100));
     CHECK(state.ShouldSample(2, 45, t + 10));
 
+    // Exhaust the per-window cap so startup bursts cannot starve steady-state sampling.
+    std::uint64_t seq = 2;
+    while (state.samplesInWindow < StallSamplingPolicy::MaxSamplesPerWindow) {
+        t += StallSamplingPolicy::SampleIntervalMs;
+        CHECK(state.ShouldSample(seq, 100, t));
+        state.RecordSample(seq++, t);
+    }
+    CHECK(!state.ShouldSample(seq, 100, state.windowStartMs + StallSamplingPolicy::WindowMs - 1));
+    CHECK(state.ShouldSample(seq, 100, state.windowStartMs + StallSamplingPolicy::WindowMs));
+    state.RecordSample(seq++, state.windowStartMs + StallSamplingPolicy::WindowMs);
+    CHECK(state.samplesInWindow == 1);
+
     state.totalSamples = StallSamplingPolicy::MaxTotalSamples;
-    CHECK(!state.ShouldSample(3, 100, t + 1000));
+    CHECK(!state.ShouldSample(seq, 100, state.windowStartMs + StallSamplingPolicy::WindowMs * 2));
 }
 
 void ModuleTagsAndFormattingMatchContract() {
