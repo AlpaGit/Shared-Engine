@@ -6,13 +6,13 @@
 namespace {
 using namespace shared_engine;
 
-// At 60 Hz a covered view gets five previews per second, evenly spaced.
+// At 60 Hz a covered view gets one preview per second, evenly spaced.
 // Keep this independent of the scheduler's interval and budget calculations.
 template<std::size_t Count, std::size_t BackgroundFramesPerMinute>
 void RotateFocus() {
     constexpr std::size_t framesPerMinute = 60 * 60;
     constexpr std::size_t minutes = 4 * 60;
-    constexpr std::size_t previewPeriod = 60 / 5;
+    constexpr std::size_t previewPeriod = 60;
     static_assert(Count > 0 && Count <= MAX_SECONDAIRES);
     WindowOcclusion<std::size_t, MAX_SECONDAIRES> cache;
     std::array<std::size_t, MAX_SECONDAIRES> windows{};
@@ -51,7 +51,7 @@ void RotateFocus() {
         for (std::size_t i = 0; i < totals.size(); ++i) {
             if (i >= Count) CHECK(totals[i] == 0);
             else if (i == focus) CHECK(totals[i] == framesPerMinute);
-            else if (i == hidden) CHECK(totals[i] == 5 * 60);
+            else if (i == hidden) CHECK(totals[i] == 60);
             else CHECK(totals[i] == BackgroundFramesPerMinute);
         }
     }
@@ -62,8 +62,8 @@ void RotateFocus() {
 int main() {
     RotateFocus<1, 0>();
     RotateFocus<2, 0>();
-    RotateFocus<3, 1800>();
-    RotateFocus<4, 1800>();
+    RotateFocus<3, 1200>();
+    RotateFocus<4, 1200>();
     RotateFocus<5, 900>();
     RotateFocus<6, 900>();
     RotateFocus<7, 720>();

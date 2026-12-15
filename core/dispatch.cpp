@@ -1341,15 +1341,17 @@ void Tick(void* compositor) {
             const auto viewFrame = PrepareViewFrame(compteurTramesRendu);
             if (viewFrame.hasViews) {
                 MaintientCadencePremierPlan(viewFrame.focusedSession);
-                std::uint32_t masqueSessionsRendues = 0;
+                std::uint32_t masqueSessionsAnimees = 0;
                 for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-                    if (viewFrame.presentation.render.test(s - PREMIERE_SESSION_SECONDAIRE)) {
-                        masqueSessionsRendues |= (1u << s);
+                    const std::size_t idx = static_cast<std::size_t>(s - PREMIERE_SESSION_SECONDAIRE);
+                    // Covered taskbar previews do not need Animator2D loops to advance or flood workers.
+                    if (viewFrame.presentation.render.test(idx) && viewFrame.presentation.visible.test(idx)) {
+                        masqueSessionsAnimees |= (1u << s);
                     }
                 }
                 __try {
                     MaintientPoolAnimator2D();
-                    CadenceAnimators2D(masqueSessionsRendues);
+                    CadenceAnimators2D(masqueSessionsAnimees);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                 }
                 DraineFilesReseauDifferees();
