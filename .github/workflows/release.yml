@@ -39,9 +39,11 @@ jobs:
       - name: Build standalone shared-engine-migrator.exe
         shell: pwsh
         run: |
+          $recipe = (Resolve-Path "core/recipes/reference-recipe.json.gz").Path
           pyinstaller --onefile --noconsole --name shared-engine-migrator `
             --paths scripts `
-            --add-data "core/recipes/reference-recipe.json.gz;." `
+            --collect-binaries capstone `
+            --add-data "$recipe;." `
             --distpath release-stage `
             --workpath build-pyinstaller `
             --specpath build-pyinstaller `
