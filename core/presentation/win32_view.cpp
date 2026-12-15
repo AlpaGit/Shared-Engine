@@ -5,6 +5,7 @@
 #include "presentation_extent.h"
 #include "render_target.h"
 #include "view_target.h"
+#include "renderers/d3d11_presenter.h"
 #include "renderers/d3d12_presenter.h"
 #include "renderers/gdi_presenter.h"
 #include "sessions/session_state.h"
@@ -18,6 +19,62 @@
 namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
+
+namespace {
+
+int TypeAppareilGraphiqueActuel() {
+    return vueApi.typeAppareilGraphique ? vueApi.typeAppareilGraphique(nullptr) : 0;
+}
+
+bool EstBackendGpuNatif(int type) {
+    return type == DIRECT3D12 || type == DIRECT3D11;
+}
+
+const char* NomBackendGpu(int type) {
+    if (type == DIRECT3D12) return "d3d12";
+    if (type == DIRECT3D11) return "d3d11";
+    return "other";
+}
+
+bool InitialisePresentateurGpu(int s, HWND window, void* textureUnity, int width, int height,
+                               const char** failure = nullptr) {
+    const int type = TypeAppareilGraphiqueActuel();
+    if (type == DIRECT3D12) {
+        return InitialisePresentateurD3D12(s, window, textureUnity, width, height, failure);
+    }
+    if (type == DIRECT3D11) {
+        return InitialisePresentateurD3D11(s, window, textureUnity, width, height, failure);
+    }
+    if (failure) *failure = "gpu_backend_unsupported";
+    return false;
+}
+
+void RedimensionnePresentateurGpu(int s, std::uint32_t width, std::uint32_t height) {
+    RedimensionnePresentateurD3D12(s, width, height);
+    RedimensionnePresentateurD3D11(s, width, height);
+}
+
+bool EstPresentateurGpuActif(int s) {
+    return EstPresentateurD3D12Actif(s) || EstPresentateurD3D11Actif(s);
+}
+
+D3D12PresentationStatus EtatPresentationGpu(int s) {
+    const auto d12 = EtatPresentationD3D12(s);
+    if (d12.active || d12.failed) return d12;
+    const auto d11 = EtatPresentationD3D11(s);
+    return {d11.active, d11.failed, d11.imagesPresented};
+}
+
+bool ProgrammePresentationGpu(int s, void* textureUnity) {
+    return ProgrammePresentationD3D12(s, textureUnity) || ProgrammePresentationD3D11(s, textureUnity);
+}
+
+void FermePresentateurGpu(int s) {
+    FermePresentateurD3D12(s);
+    FermePresentateurD3D11(s);
+}
+
+} // namespace
 
 LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_NCCREATE) {
@@ -159,7 +216,7 @@ LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         if (window == v.window && wParam != SIZE_MINIMIZED) {
             const std::uint32_t largeur = LOWORD(lParam);
             const std::uint32_t hauteur = HIWORD(lParam);
-            RedimensionnePresentateurD3D12(s, largeur, hauteur);
+            RedimensionnePresentateurGpu(s, largeur, hauteur);
             if (largeur > 0 && hauteur > 0) {
                 v.cibleLargeurClient = largeur;
                 v.cibleHauteurClient = hauteur;
@@ -170,7 +227,7 @@ LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
-        if (EstPresentateurD3D12Actif(s)) {
+        if (EstPresentateurGpuActif(s)) {
             ValidateRect(window, nullptr);
             return 0;
         }
@@ -219,7 +276,7 @@ int SessionDuPanneau(void* panneau) {
 void LibereVue(int s, bool distribueAnnulation) {
     if (!EstSessionSecondaire(s)) return;
     auto& v = vues[s];
-    FermePresentateurD3D12(s);
+    FermePresentateurGpu(s);
     if (v.window) {
         DestroyWindow(v.window);
     }
@@ -494,14 +551,15 @@ bool OuvreVue(int s, void* compositeur, void* cameraA, void* panneauA, void* cam
         LibereVue(s, false);
         return false;
     }
-    if (!InitialisePresentateurD3D12(s, v.window, texture, width, height)
-        && vueApi.typeAppareilGraphique(nullptr) == DIRECT3D12) {
+    const int gfxType = TypeAppareilGraphiqueActuel();
+    if (!InitialisePresentateurGpu(s, v.window, texture, width, height)
+        && EstBackendGpuNatif(gfxType)) {
         v.initD3D12Differee = true;
     }
     v.ouverture = GetTickCount64();
-    char msg[80]{};
-    _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=attached session=%c resolution=%dx%d",
-                LettreSession(s), width, height);
+    char msg[96]{};
+    _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=attached session=%c resolution=%dx%d gfx=%s",
+                LettreSession(s), width, height, NomBackendGpu(gfxType));
     Log(msg);
     return true;
 }
@@ -526,11 +584,11 @@ void TermineRenduVue(int s) {
         LogVerbose("ui=panel_composed_after_map");
     }
 
-    if (v.initD3D12Differee && !EstPresentateurD3D12Actif(s)) {
+    if (v.initD3D12Differee && !EstPresentateurGpuActif(s)) {
         const ULONGLONG maintenant = GetTickCount64();
         if (maintenant >= v.prochainEssaiD3D12Ms) {
             const char* raison = nullptr;
-            if (InitialisePresentateurD3D12(s, v.window, texture, v.bitmap.bmiHeader.biWidth, HauteurVue(s), &raison)) {
+            if (InitialisePresentateurGpu(s, v.window, texture, v.bitmap.bmiHeader.biWidth, HauteurVue(s), &raison)) {
                 v.initD3D12Differee = false;
                 v.essaisInitD3D12 = 0;
                 v.prochainEssaiD3D12Ms = 0;
@@ -540,7 +598,7 @@ void TermineRenduVue(int s) {
                     v.journaliseEchecD3D12 = true;
                     char message[96]{};
                     _snprintf_s(message, sizeof(message), _TRUNCATE, "view=%s session=%c",
-                                raison ? raison : "d3d12_unavailable", LettreSession(s));
+                                raison ? raison : "gpu_presenter_unavailable", LettreSession(s));
                     Log(message);
                 }
             } else {
@@ -549,7 +607,7 @@ void TermineRenduVue(int s) {
             }
         }
     }
-    if (ProgrammePresentationD3D12(s, texture)) return;
+    if (ProgrammePresentationGpu(s, texture)) return;
 
     if (!vueApi.request || v.readbackCompte >= MAX_READBACKS) return;
     const Readback req = vueApi.request(texture, 0, BGRA32, nullptr, nullptr);
@@ -619,7 +677,7 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         v.textureRemplaceeHandle = nullptr;
         v.libereTextureRemplaceeMs = 0;
     }
-    if (v.hasFrame && EstPresentateurD3D12Actif(s) && !v.textureRemplaceeHandle && !IsIconic(v.window)
+    if (v.hasFrame && EstPresentateurGpuActif(s) && !v.textureRemplaceeHandle && !IsIconic(v.window)
         && v.dernierResizeClientMs != 0 && (maintenantMs - v.dernierResizeClientMs) >= 350ULL) {
         v.dernierResizeClientMs = 0;
         if (v.cibleLargeurClient >= 320 && v.cibleHauteurClient >= 200) {
@@ -666,21 +724,21 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         vueApi.ciblePanneau(reglages, texture, nullptr);
     }
 
-    auto presentation = EtatPresentationD3D12(s);
+    auto presentation = EtatPresentationGpu(s);
     if (presentation.failed) {
-        FermePresentateurD3D12(s);
+        FermePresentateurGpu(s);
         presentation = {};
-        // The 3.8 client lacks AsyncGPUReadback.Request. A transient D3D12 failure
+        // The 3.8 client lacks AsyncGPUReadback.Request. A transient GPU presenter failure
         // would leave the view blank without a retry.
-        if (vueApi.typeAppareilGraphique && vueApi.typeAppareilGraphique(nullptr) == DIRECT3D12
-            && v.recuperationsD3D12 < 8) {
+        const int gfxType = TypeAppareilGraphiqueActuel();
+        if (EstBackendGpuNatif(gfxType) && v.recuperationsD3D12 < 8) {
             ++v.recuperationsD3D12;
             v.initD3D12Differee = true;
             v.essaisInitD3D12 = 0;
             v.prochainEssaiD3D12Ms = GetTickCount64() + 500ULL;
-            Log("view=d3d12_recovery");
+            Log(gfxType == DIRECT3D11 ? "view=d3d11_recovery" : "view=d3d12_recovery");
         } else {
-            Log("view=d3d12_fallback_gdi");
+            Log(gfxType == DIRECT3D11 ? "view=d3d11_fallback_gdi" : "view=d3d12_fallback_gdi");
         }
     }
 
