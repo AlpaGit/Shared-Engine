@@ -49,6 +49,9 @@ struct RuntimeProfile {
     std::array<std::uint8_t, 32> unityPlayerSha256{};
     std::string registryField;
     std::uint32_t updateRva = 0;
+    std::vector<std::uint8_t> updatePrologue;
+    std::optional<int> updateRipOffset;
+    std::vector<std::uint8_t> updateUnwind;
     std::uint32_t populationNoEntitySite = 0;
     std::vector<ScopedCall> scoped;
     std::vector<OptionStateAccess> options;

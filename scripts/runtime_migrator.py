@@ -10,6 +10,7 @@ generates and byte-verifies `symbols.json` and `profile.json` in `--out-dir`.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import re
 import struct
 import sys
 import time
+import traceback
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -76,10 +78,35 @@ def detect_version(dofus_dir: Path, explicit: str | None) -> str:
     return f"3.0.{short >> 16}.{short & 0xFFFF}"
 
 
+def _log_file_path() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA")
+    base = Path(local_app) / "DofusSharedEngine" if local_app else Path.home() / ".dofus-shared-engine"
+    return base / "migrator.log"
+
+
+def _log(msg: str, *, also_stdout: bool = False) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = f"[{ts}] {msg}"
+    try:
+        lp = _log_file_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        if lp.is_file() and lp.stat().st_size > 1_000_000:
+            lp.write_text("", encoding="utf-8")
+        with lp.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+    if also_stdout and sys.stdout is not None:
+        try:
+            print(msg, flush=True)
+        except OSError:
+            pass
+
+
 def verify_profile_bytes_against_pe(profile_data: dict, pe: PeImage) -> None:
     """Self-contained byte-for-byte site integrity check (mirrors patch_profiles.assemble_standalone_patch)."""
     update_rva = int(profile_data["update_rva"], 16)
-    expected_update = bytes.fromhex("40 57 48 83 ec 20")
+    expected_update = bytes.fromhex(profile_data.get("update_prologue_hex", "40574883ec20"))
     if pe.read_rva(update_rva, len(expected_update)) != expected_update:
         raise RuntimeError(f"Compositor.Update prologue mismatch at 0x{update_rva:x}")
 
@@ -169,12 +196,12 @@ def generate_runtime_bundle(
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(tmp, dst)
 
-    if verbose:
-        print(
-            f"[runtime_migrator] {mode} version={version} in {time.perf_counter()-t0:.2f}s -> {out_dir} "
-            f"(scoped={len(tgt_profile['scoped'])}, options={len(tgt_profile['options'])}, "
-            f"interface={len(tgt_profile['interface'])}, unwind={len(tgt_profile['unwind_prologues'])})"
-        )
+    summary = (
+        f"[runtime_migrator] {mode} version={version} in {time.perf_counter()-t0:.2f}s -> {out_dir} "
+        f"(scoped={len(tgt_profile['scoped'])}, options={len(tgt_profile['options'])}, "
+        f"interface={len(tgt_profile['interface'])}, unwind={len(tgt_profile['unwind_prologues'])})"
+    )
+    _log(summary, also_stdout=verbose)
     return (sym_out, prof_out)
 
 
@@ -188,50 +215,60 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
-    if args.force_full_migrate:
-        t0 = time.perf_counter()
-        dofus_dir = args.dofus_dir.resolve()
-        assembly = dofus_dir / "GameAssembly.dll"
-        unity_player = dofus_dir / "UnityPlayer.dll"
-        metadata = locate_metadata(dofus_dir)
-        version = detect_version(dofus_dir, args.version)
-        r_path = args.recipe or default_recipe_path()
-        ref_profile, ref_symbols, ref_dump, ref_pe = load_reference_recipe(r_path)
-        tgt_pe = PeImage(assembly)
-        tgt_dump = read_il2cpp_dump_index(assembly, metadata, pe=tgt_pe)
-        tgt_symbols, tgt_profile, report = migrate_profile(
-            ref_profile,
-            ref_symbols,
-            ref_dump,
-            ref_pe,
-            tgt_dump,
-            tgt_pe,
-            target_version=version,
-            target_assembly_sha256=sha256_file(assembly),
-            target_metadata_sha256=sha256_file(metadata),
-            target_unity_player_sha256=sha256_file(unity_player),
+    try:
+        if args.force_full_migrate:
+            t0 = time.perf_counter()
+            dofus_dir = args.dofus_dir.resolve()
+            assembly = dofus_dir / "GameAssembly.dll"
+            unity_player = dofus_dir / "UnityPlayer.dll"
+            metadata = locate_metadata(dofus_dir)
+            version = detect_version(dofus_dir, args.version)
+            r_path = args.recipe or default_recipe_path()
+            ref_profile, ref_symbols, ref_dump, ref_pe = load_reference_recipe(r_path)
+            tgt_pe = PeImage(assembly)
+            tgt_dump = read_il2cpp_dump_index(assembly, metadata, pe=tgt_pe)
+            tgt_symbols, tgt_profile, report = migrate_profile(
+                ref_profile,
+                ref_symbols,
+                ref_dump,
+                ref_pe,
+                tgt_dump,
+                tgt_pe,
+                target_version=version,
+                target_assembly_sha256=sha256_file(assembly),
+                target_metadata_sha256=sha256_file(metadata),
+                target_unity_player_sha256=sha256_file(unity_player),
+                verbose=args.verbose and sys.stdout is not None,
+            )
+            inv_errors = report["symbols_report"]["invariant_errors"]
+            if inv_errors:
+                raise RuntimeError("Symbol migration invariants failed:\n" + "\n".join(inv_errors))
+            verify_profile_bytes_against_pe(tgt_profile, tgt_pe)
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            for dst, payload in ((args.out_dir / "symbols.json", tgt_symbols), (args.out_dir / "profile.json", tgt_profile)):
+                tmp = dst.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                os.replace(tmp, dst)
+            _log(f"[runtime_migrator] force_full_migrate PASSED in {time.perf_counter()-t0:.2f}s -> {args.out_dir}", also_stdout=True)
+            return 0
+
+        generate_runtime_bundle(
+            args.dofus_dir,
+            args.out_dir,
+            recipe_path=args.recipe,
+            version_override=args.version,
             verbose=args.verbose,
         )
-        inv_errors = report["symbols_report"]["invariant_errors"]
-        if inv_errors:
-            raise RuntimeError("Symbol migration invariants failed:\n" + "\n".join(inv_errors))
-        verify_profile_bytes_against_pe(tgt_profile, tgt_pe)
-        args.out_dir.mkdir(parents=True, exist_ok=True)
-        for dst, payload in ((args.out_dir / "symbols.json", tgt_symbols), (args.out_dir / "profile.json", tgt_profile)):
-            tmp = dst.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            os.replace(tmp, dst)
-        print(f"[runtime_migrator] force_full_migrate PASSED in {time.perf_counter()-t0:.2f}s -> {args.out_dir}")
         return 0
-
-    generate_runtime_bundle(
-        args.dofus_dir,
-        args.out_dir,
-        recipe_path=args.recipe,
-        version_override=args.version,
-        verbose=args.verbose,
-    )
-    return 0
+    except Exception:
+        tb = traceback.format_exc()
+        _log(f"[runtime_migrator] FAILED:\n{tb}")
+        if sys.stderr is not None:
+            try:
+                sys.stderr.write(tb)
+            except OSError:
+                pass
+        return 1
 
 
 if __name__ == "__main__":

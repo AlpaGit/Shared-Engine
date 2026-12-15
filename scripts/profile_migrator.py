@@ -543,7 +543,8 @@ def migrate_profile(
 
     Returns `(migrated_symbols, migrated_profile, report)`.
     """
-    # 1. Migrate symbols first, plus solve every class referenced by `ref_profile` in the same matcher!
+    # 1. Solve all symbol + profile classes together in ONE fixed-point pass!
+    extra_keys = _collect_profile_classes(ref_profile, ref_dump)
     tgt_symbols, matcher, sym_report = migrate_symbols(
         ref_symbols,
         ref_dump,
@@ -552,23 +553,20 @@ def migrate_profile(
         target_metadata_sha256=target_metadata_sha256,
         ref_pe=ref_pe,
         tgt_pe=tgt_pe,
+        extra_class_keys=extra_keys,
         verbose=verbose,
     )
-    extra_keys = _collect_profile_classes(ref_profile, ref_dump)
-    unmatched_extra = {k for k in extra_keys if k not in matcher.class_map}
-    if unmatched_extra:
-        if verbose:
-            print(f"  Solving {len(unmatched_extra)} additional profile classes...")
-        matcher.solve(unmatched_extra, verbose=verbose)
     still_missing = sorted(k for k in extra_keys if k not in matcher.class_map)
     if still_missing:
         raise RuntimeError(f"Unmatched profile classes ({len(still_missing)}): {still_missing[:10]}")
 
     resolver = MethodResolver(ref_dump, tgt_dump, ref_pe, tgt_pe, matcher)
 
-    # 2. Top-level `update_rva` & `registry_field`.
+    # 2. Top-level `update_rva`, adaptive prologue/unwind, & `registry_field`.
     ref_update_rva = int(ref_profile["update_rva"], 16)
     tgt_update_rva, _, _, _ = resolver.resolve_method_rva(ref_update_rva)
+    update_pb, update_rip_off = tgt_pe.extract_prologue(tgt_update_rva, min_bytes=5)
+    update_uw = tgt_pe.unwind_info_bytes(tgt_update_rva, prologue_len=len(update_pb))
     registry_field = tgt_symbols["symbols"]["Compositor_RegistryField"]
 
     # Helper to find instruction index by exact address.
@@ -971,6 +969,14 @@ def migrate_profile(
         "unwind_prologues": ordered_unwind,
         "retired_sites": list(ref_profile.get("retired_sites", [])),
     }
+    # Record adaptive Compositor.Update prologue/unwind only when it differs from the classic default
+    # so existing 3.8.4.9 profiles stay 100% schema-identical while future compiler changes still work.
+    if update_pb != bytes.fromhex("40574883ec20") or update_rip_off is not None:
+        migrated_profile["update_prologue_hex"] = update_pb.hex()
+        if update_rip_off is not None:
+            migrated_profile["update_rip_offset"] = update_rip_off
+        if update_uw is not None:
+            migrated_profile["update_unwind_hex"] = update_uw.hex()
 
     report = {
         "symbols_report": sym_report,

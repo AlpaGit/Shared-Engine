@@ -161,6 +161,19 @@ std::wstring GetLocalBaseDir() {
     return std::wstring(localApp) + L"\\DofusSharedEngine";
 }
 
+void CleanupStaleMigrators(const std::wstring& binDir, const std::wstring& keepFileName) {
+    WIN32_FIND_DATAW fd{};
+    const HANDLE h = FindFirstFileW((binDir + L"\\shared-engine-migrator-*.exe").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+            && _wcsicmp(fd.cFileName, keepFileName.c_str()) != 0) {
+            DeleteFileW((binDir + L"\\" + fd.cFileName).c_str());
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 std::wstring ExtractEmbeddedMigrator() {
     const HMODULE selfMod = reinterpret_cast<HMODULE>(moduleHandle);
     const HRSRC res = FindResourceW(selfMod, MAKEINTRESOURCEW(SHARED_MIGRATOR_RESOURCE), RT_RCDATA);
@@ -183,15 +196,16 @@ std::wstring ExtractEmbeddedMigrator() {
         fnv ^= bytes[i];
         fnv *= 1099511628211ull;
     }
-    wchar_t nameBuf[96]{};
-    _snwprintf_s(nameBuf, std::size(nameBuf), _TRUNCATE, L"\\shared-engine-migrator-%016llx.exe",
+    wchar_t fileName[96]{};
+    _snwprintf_s(fileName, std::size(fileName), _TRUNCATE, L"shared-engine-migrator-%016llx.exe",
                  static_cast<unsigned long long>(fnv));
-    const std::wstring target = binDir + nameBuf;
+    const std::wstring target = binDir + L"\\" + fileName;
 
     WIN32_FILE_ATTRIBUTE_DATA attrs{};
     if (GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &attrs)
         && (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
         && attrs.nFileSizeHigh == 0 && attrs.nFileSizeLow == size) {
+        CleanupStaleMigrators(binDir, fileName);
         return target;
     }
 
@@ -224,6 +238,7 @@ std::wstring ExtractEmbeddedMigrator() {
         }
         return L"";
     }
+    CleanupStaleMigrators(binDir, fileName);
     return target;
 }
 
@@ -285,8 +300,17 @@ private:
             SelectObject(dc, bodyFont);
             SetTextColor(dc, RGB(175, 184, 198));
             RECT subRc{20, 38, rc.right - 20, 58};
-            DrawTextW(dc, L"Adaptation automatique à Dofus en cours (une seule fois)...", -1,
-                      &subRc, DT_LEFT | DT_SINGLELINE);
+            const ULONGLONG elapsedSec = self ? ((GetTickCount64() - self->startTick_) / 1000ULL) : 0ULL;
+            wchar_t subText[128]{};
+            if (elapsedSec >= 1ULL) {
+                _snwprintf_s(subText, std::size(subText), _TRUNCATE,
+                             L"Adaptation automatique à Dofus (%llu s)...",
+                             static_cast<unsigned long long>(elapsedSec));
+            } else {
+                _snwprintf_s(subText, std::size(subText), _TRUNCATE,
+                             L"Adaptation automatique à Dofus (une seule fois)...");
+            }
+            DrawTextW(dc, subText, -1, &subRc, DT_LEFT | DT_SINGLELINE);
 
             RECT track{20, 68, rc.right - 20, 76};
             HBRUSH trackBrush = CreateSolidBrush(RGB(44, 48, 58));
@@ -367,11 +391,20 @@ private:
 
     std::atomic<bool> stop_{false};
     std::atomic<HWND> hwnd_{nullptr};
+    ULONGLONG startTick_ = GetTickCount64();
     int tick_ = 0;
     std::thread thread_;
 };
 
+struct MigrationSignalGuard {
+    HANDLE handle = CreateEventW(nullptr, TRUE, FALSE, L"Local\\DofusSharedEngineMigrating");
+    ~MigrationSignalGuard() {
+        if (handle) CloseHandle(handle);
+    }
+};
+
 bool RunOnTheFlyMigrator(const std::wstring& dofusDir, const std::wstring& outDir) {
+    MigrationSignalGuard migrationSignal;
     // 1. Prefer embedded single-file migrator resource inside version.dll.
     std::wstring migratorPath = ExtractEmbeddedMigrator();
 

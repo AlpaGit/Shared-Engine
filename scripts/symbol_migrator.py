@@ -657,12 +657,25 @@ class ClassMatcher:
                     if c.key not in self.mapped_tgt_keys and (req_outer is None or split_nested(c.name)[0] == req_outer):
                         seen[c.key] = c
 
-        # 2. Add size-compatible candidates so classes without rare unobfuscated tokens are always covered.
+        # 2. Bounded closest-size candidates (keeps recall for token-poor classes without scoring 4000+ unrelated classes).
         nf, nm = ref_f.n_fields, ref_f.n_methods
-        nf_tol = max(10, int(nf * 0.8) + 4)
-        nm_tol = max(25, int(nm * 0.8) + 10)
-        for c in cands:
-            if abs(len(c.fields) - nf) <= nf_tol and abs(len(c.methods) - nm) <= nm_tol:
+        ref_has_statics = any(f.is_static and not f.is_const for f in ref_cls.fields)
+        max_extra = 120 if seen else 300
+        if len(seen) < max_extra:
+            scored_size = sorted(
+                (
+                    (
+                        0 if (not ref_has_statics or any(f.is_static and not f.is_const for f in c.fields)) else 50,
+                        abs(len(c.fields) - nf) * 3 + abs(len(c.methods) - nm),
+                        idx,
+                        c,
+                    )
+                    for idx, c in enumerate(cands)
+                    if c.key not in seen
+                ),
+                key=lambda t: (t[0], t[1]),
+            )
+            for _, _, _, c in scored_size[:max_extra]:
                 seen[c.key] = c
 
         return list(seen.values()) if seen else cands
@@ -1137,6 +1150,7 @@ def migrate_symbols(
     target_metadata_sha256: str = "",
     ref_pe: PeImage | None = None,
     tgt_pe: PeImage | None = None,
+    extra_class_keys: set[tuple[str, str]] | None = None,
     verbose: bool = False,
 ) -> tuple[dict, ClassMatcher, dict]:
     """Migrate a full `symbols-<version>.json` catalog to `tgt_dump`.
@@ -1164,6 +1178,8 @@ def migrate_symbols(
         c = ref_dump.find_class(si["namespace"], si["name"])
         if c is not None:
             requested_keys.add(c.key)
+    if extra_class_keys:
+        requested_keys.update(extra_class_keys)
 
     matcher = ClassMatcher(ref_dump, tgt_dump)
     matches = matcher.solve(requested_keys, verbose=verbose)

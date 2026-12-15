@@ -631,6 +631,24 @@ bool ParseProfileJson(std::string_view profileJsonText, RuntimeProfile& outProfi
         return false;
     }
 
+    p.updatePrologue = kUpdatePrologue;
+    p.updateUnwind = {0x01, 0x06, 0x02, 0x00, 0x06, 0x32, 0x02, 0x70};
+    if (const auto* upHexV = root.Find("update_prologue_hex"); upHexV && upHexV->IsString() && !upHexV->strVal.empty()) {
+        if (!ParseHexBytes(upHexV->strVal, p.updatePrologue) || p.updatePrologue.size() < 5 || p.updatePrologue.size() > 24) {
+            outError = "invalid update_prologue_hex in profile.json";
+            return false;
+        }
+    }
+    if (const auto* upRipV = root.Find("update_rip_offset"); upRipV && upRipV->IsInt()) {
+        p.updateRipOffset = static_cast<int>(upRipV->intVal);
+    }
+    if (const auto* upUwV = root.Find("update_unwind_hex"); upUwV && upUwV->IsString() && !upUwV->strVal.empty()) {
+        if (!ParseHexBytes(upUwV->strVal, p.updateUnwind) || p.updateUnwind.size() < 4) {
+            outError = "invalid update_unwind_hex in profile.json";
+            return false;
+        }
+    }
+
     const auto* scopedArr = root.Find("scoped");
     const auto* optionsArr = root.Find("options");
     const auto* ifaceArr = root.Find("interface");
@@ -749,7 +767,11 @@ bool AssembleRuntimePatch(
         return std::memcmp(gameBase + rva, exp.data(), exp.size()) == 0;
     };
 
-    if (!checkBytes(profile.updateRva, kUpdatePrologue)) {
+    const auto& updatePrologue = profile.updatePrologue.empty() ? kUpdatePrologue : profile.updatePrologue;
+    const std::vector<std::uint8_t> defaultUpdateUnwind{0x01, 0x06, 0x02, 0x00, 0x06, 0x32, 0x02, 0x70};
+    const auto& updateUnwind = profile.updateUnwind.empty() ? defaultUpdateUnwind : profile.updateUnwind;
+
+    if (!checkBytes(profile.updateRva, updatePrologue)) {
         outError = "Compositor.Update prologue mismatch";
         return false;
     }
@@ -829,7 +851,7 @@ bool AssembleRuntimePatch(
                 unwindMap[genre] = appendData(info, 4);
             }
         }
-        const std::uint32_t trampolineUnwind = appendData({0x01, 0x06, 0x02, 0x00, 0x06, 0x32, 0x02, 0x70}, 4);
+        const std::uint32_t trampolineUnwind = appendData(updateUnwind, 4);
         const std::size_t rodataSize = AlignUp(data.size(), 0x1000);
         const std::uint32_t optionsRva = profile.options.empty()
             ? 0u
@@ -846,10 +868,23 @@ bool AssembleRuntimePatch(
         cycle.owner = kNoOwner;
         cycle.methodRegister = kMethodRdx;
         const auto tick = ScopedWrapper(tickRva, cycle, iatRva + 16u);
-        std::vector<std::uint8_t> trampoline = kUpdatePrologue;
+        std::vector<std::uint8_t> trampoline = updatePrologue;
+        if (profile.updateRipOffset.has_value()) {
+            const auto off = static_cast<std::size_t>(*profile.updateRipOffset);
+            if (off + 4 > trampoline.size()) {
+                outError = "update_rip_offset out of bounds";
+                return false;
+            }
+            std::int32_t rel = 0;
+            std::memcpy(&rel, trampoline.data() + off, 4);
+            const auto adj = static_cast<std::int32_t>(
+                static_cast<std::int64_t>(rel) + static_cast<std::int64_t>(profile.updateRva)
+                - static_cast<std::int64_t>(trampolineRva));
+            std::memcpy(trampoline.data() + off, &adj, 4);
+        }
         AppendBytes(trampoline, Branch({0xE9},
-                                       trampolineRva + static_cast<std::uint32_t>(kUpdatePrologue.size()),
-                                       profile.updateRva + static_cast<std::uint32_t>(kUpdatePrologue.size())));
+                                       trampolineRva + static_cast<std::uint32_t>(updatePrologue.size()),
+                                       profile.updateRva + static_cast<std::uint32_t>(updatePrologue.size())));
         if (init.size() > 64 || tick.size() > 64 || 128 + trampoline.size() > codeSize) {
             outError = "standalone bootstrap exceeds allocated space";
             return false;
@@ -881,7 +916,7 @@ bool AssembleRuntimePatch(
 
         std::vector<SitePatch> sites;
         sites.reserve(1 + profile.scoped.size() + profile.options.size() + profile.interfaces.size());
-        sites.push_back(makeSite(profile.updateRva, 64u, {0xE9}, kUpdatePrologue));
+        sites.push_back(makeSite(profile.updateRva, 64u, {0xE9}, updatePrologue));
 
         for (std::size_t i = 0; i < profile.scoped.size(); ++i) {
             const auto& call = profile.scoped[i];

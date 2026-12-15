@@ -122,7 +122,9 @@ bool IncludesExecutable(const wchar_t* commandLine, const wchar_t* executable) {
 
 LaunchTarget ConnectOrClaim(const wchar_t* executable, std::string_view request, const wchar_t* pipeName,
                             const wchar_t* claimName, HMODULE module, DWORD timeoutMs) noexcept {
-    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    const ULONGLONG startTick = GetTickCount64();
+    ULONGLONG deadline = startTick + timeoutMs;
+    const ULONGLONG hardCap = startTick + 300000ULL;
     for (;;) {
         if (auto pipe = hot_attach::OpenPipe(pipeName, 0)) {
             return {hot_attach::TryAttach(std::move(pipe), executable, request, module), {}};
@@ -139,7 +141,16 @@ LaunchTarget ConnectOrClaim(const wchar_t* executable, std::string_view request,
         } else if (error != ERROR_PIPE_BUSY) {
             return {};
         }
-        if (GetTickCount64() >= deadline) return {};
+        const ULONGLONG now = GetTickCount64();
+        // If the host is running the one-time profile migration after a Dofus update,
+        // keep secondary launches waiting patiently instead of timing out into solo processes.
+        if (HANDLE migrating = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\DofusSharedEngineMigrating")) {
+            CloseHandle(migrating);
+            if (now < hardCap) {
+                deadline = now + timeoutMs;
+            }
+        }
+        if (now >= deadline || now >= hardCap) return {};
         Sleep(50);
     }
 }
