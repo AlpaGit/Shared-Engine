@@ -212,10 +212,11 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
         CHECK(buffer->GetDesc().Width == 32 && buffer->GetDesc().Height == 48);
     }
     CHECK(SUCCEEDED(d.device->GetDeviceRemovedReason()));
-    FermePresentateurD3D12(1);
+    // Closing the window via WM_CLOSE must drain and release the swap chain before DestroyWindow.
+    SendMessageW(window, WM_CLOSE, 0, 0);
     CHECK(!d.actif && !d.releasePending && !d.threadPresent && !d.swapChain);
     CHECK(!d.ressourceSource.load() && !d.derniereSource && !d.device && !d.fileCommandes);
-    CHECK(DestroyWindow(window));
+    CHECK(!IsWindow(window));
 }
 
 } // namespace shared_engine

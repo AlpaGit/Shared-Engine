@@ -23,7 +23,7 @@ const HostConfig& GetHostConfig() {
 }
 
 void OnHotAttachServerStarted() { UnexpectedHostCall(__func__); }
-bool IsAuthorizedHotAttachClientExe(const wchar_t*) { UnexpectedHostCall(__func__); }
+bool IsAuthorizedHotAttachClientExe(const wchar_t*, const wchar_t*) { UnexpectedHostCall(__func__); }
 bool HasExtraSecondarySessionEnv() { UnexpectedHostCall(__func__); }
 void ReadHostSecondarySessionsFromEnv() { UnexpectedHostCall(__func__); }
 

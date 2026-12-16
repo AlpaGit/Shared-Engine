@@ -74,6 +74,24 @@ void FermePresentateurGpu(int s) {
     FermePresentateurD3D11(s);
 }
 
+void FermeFenetreVue(int s, HWND window) {
+    if (!window) return;
+    // Release the swap chain before destroying its HWND; DXGI/UMD drivers can
+    // fault if Present or Release runs against a destroyed window handle.
+    FermePresentateurGpu(s);
+    if (DiffereDestructionFenetreD3D12(s, window)) {
+        ShowWindow(window, SW_HIDE);
+        auto& v = vues[s];
+        if (v.window == window) {
+            AnnuleAppuisCarte(s);
+            AnnuleClavier(s);
+            v.window = nullptr;
+        }
+        return;
+    }
+    DestroyWindow(window);
+}
+
 } // namespace
 
 LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -182,7 +200,7 @@ LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         // Keep the native icon installed by ReprendIconesFenetre.
         return DefWindowProcW(window, WM_GETICON, wParam, 0);
     case WM_CLOSE:
-        DestroyWindow(window);
+        FermeFenetreVue(s, window);
         return 0;
     case WM_NCDESTROY:
         if (v.window == window) {
@@ -276,9 +294,10 @@ int SessionDuPanneau(void* panneau) {
 void LibereVue(int s, bool distribueAnnulation) {
     if (!EstSessionSecondaire(s)) return;
     auto& v = vues[s];
-    FermePresentateurGpu(s);
     if (v.window) {
-        DestroyWindow(v.window);
+        FermeFenetreVue(s, v.window);
+    } else {
+        FermePresentateurGpu(s);
     }
     if (v.donneesPointeurHandle) {
         if (distribueAnnulation) {

@@ -54,6 +54,8 @@ struct PresentateurD3D12 {
     std::atomic<bool> presentEnCours{false};
     UINT idxPresentEnCours;
     std::uint64_t renderTicksEnCours;
+    int session;
+    HWND fenetreDifferee;
 };
 
 std::array<SRWLOCK, MAX_SESSIONS> verrousPresentateurD3D12 = [] {
@@ -61,6 +63,9 @@ std::array<SRWLOCK, MAX_SESSIONS> verrousPresentateurD3D12 = [] {
     for (auto& lock : locks) InitializeSRWLock(&lock);
     return locks;
 }();
+// Serializes DXGI Present and queue Signal calls across secondary views that
+// share Unity's single DIRECT command queue. Lock order: presenter lock -> queue lock.
+SRWLOCK verrouPresentFileD3D12 = SRWLOCK_INIT;
 std::array<PresentateurD3D12, MAX_SESSIONS> presentateursD3D12{};
 
 // Fullscreen DXBC shaders (vs_5_0, ps_5_0) copy Unity's bottom-up texture to the swap chain.
@@ -209,21 +214,48 @@ void AssigneRessourceSourceD3D12(int s, ID3D12Resource* rt) {
 }
 
 
+void LogErreurD3D12(int s, const char* op, HRESULT hr, ID3D12Device* device) {
+    HRESULT reason = S_OK;
+    if (device) {
+        __try {
+            reason = device->GetDeviceRemovedReason();
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            reason = E_FAIL;
+        }
+    }
+    char msg[160]{};
+    _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=d3d12_error session=%c op=%s hr=0x%08lx reason=0x%08lx",
+                EstSessionValide(s) ? LettreSession(s) : '?', op ? op : "?",
+                static_cast<unsigned long>(hr), static_cast<unsigned long>(reason));
+    Log(msg);
+}
+
+
 void ExecutePresentD3D12(PresentateurD3D12& d, UINT idx, std::uint64_t renderTicks) {
     const UINT drapeauxBase = d.autoriseTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
     // Prefer a nonblocking Present to keep DWM waits off the render path.
     // Some drivers only accept the base flags.
     const bool utiliseDoNotWait = d.autoriseDoNotWait;
     const UINT drapeauxPresent = drapeauxBase | (utiliseDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
-    const std::uint64_t tPres0 = PerfHorloge();
-    HRESULT hrPresent = d.swapChain->Present(0, drapeauxPresent);
-    if (hrPresent == DXGI_ERROR_INVALID_CALL && utiliseDoNotWait) {
-        d.autoriseDoNotWait = false;
-        hrPresent = d.swapChain->Present(0, drapeauxBase);
+    HRESULT hrPresent = E_FAIL;
+    bool signalOk = false;
+    std::uint64_t presentTicks = 0;
+    AcquireSRWLockExclusive(&verrouPresentFileD3D12);
+    __try {
+        const std::uint64_t tPres0 = PerfHorloge();
+        hrPresent = d.swapChain->Present(0, drapeauxPresent);
+        if (hrPresent == DXGI_ERROR_INVALID_CALL && utiliseDoNotWait) {
+            d.autoriseDoNotWait = false;
+            hrPresent = d.swapChain->Present(0, drapeauxBase);
+        }
+        presentTicks = PerfHorloge() - tPres0;
+        // The allocator is in use once commands are submitted, even if Present fails.
+        signalOk = d.completion.Signal(*d.fileCommandes, *d.fence);
+    } __finally {
+        ReleaseSRWLockExclusive(&verrouPresentFileD3D12);
     }
-    const auto presentTicks = PerfHorloge() - tPres0;
-    // The allocator is in use once commands are submitted, even if Present fails.
-    if (!d.completion.Signal(*d.fileCommandes, *d.fence)) {
+    if (!signalOk) {
+        LogErreurD3D12(d.session, "signal", E_FAIL, d.device);
         d.enEchec.store(true, std::memory_order_release);
         return;
     }
@@ -236,6 +268,7 @@ void ExecutePresentD3D12(PresentateurD3D12& d, UINT idx, std::uint64_t renderTic
     } else if (hrPresent == DXGI_ERROR_WAS_STILL_DRAWING) {
         PerfEnregistreSkipD3D12();
     } else {
+        LogErreurD3D12(d.session, "present", hrPresent, d.device);
         d.enEchec.store(true, std::memory_order_release);
     }
 }
@@ -261,7 +294,19 @@ DWORD WINAPI ThreadPresentD3D12(LPVOID param) {
 }
 
 
-bool LibereRessourcesD3D12SousVerrou(int s, bool attendrePresent) {
+bool PeutLibererFileD3D12(PresentateurD3D12& d) {
+    bool pret = false;
+    AcquireSRWLockExclusive(&verrouPresentFileD3D12);
+    __try {
+        pret = d.completion.CanRelease(*d.fileCommandes, *d.fence);
+    } __finally {
+        ReleaseSRWLockExclusive(&verrouPresentFileD3D12);
+    }
+    return pret;
+}
+
+
+bool LibereRessourcesD3D12SousVerrou(int s, bool attendrePresent, HWND* fenetreADetruire = nullptr) {
     auto& d = presentateursD3D12[s];
     d.actif.store(false, std::memory_order_release);
     d.enEchec.store(false, std::memory_order_release);
@@ -276,10 +321,23 @@ bool LibereRessourcesD3D12SousVerrou(int s, bool attendrePresent) {
         }
     }
     // Keep at most one retiring presenter per slot. Never block the window
-    // thread or reuse its buffers while the graphics queue is still busy.
-    if (d.fence && !d.completion.CanRelease(*d.fileCommandes, *d.fence)) {
-        d.releasePending.store(true, std::memory_order_release);
-        return false;
+    // thread or reuse its buffers while the graphics queue is still busy,
+    // except for a bounded GPU fence drain on explicit window close so the
+    // swap chain is released before DestroyWindow.
+    if (d.fence && !PeutLibererFileD3D12(d)) {
+        if (attendrePresent) {
+            const UINT64 cible = d.completion.LastSignal();
+            if (HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+                if (SUCCEEDED(d.fence->SetEventOnCompletion(cible, ev))) {
+                    WaitForSingleObject(ev, 500);
+                }
+                CloseHandle(ev);
+            }
+        }
+        if (!PeutLibererFileD3D12(d)) {
+            d.releasePending.store(true, std::memory_order_release);
+            return false;
+        }
     }
     d.releasePending.store(false, std::memory_order_release);
     if (d.threadPresent) {
@@ -332,6 +390,11 @@ bool LibereRessourcesD3D12SousVerrou(int s, bool attendrePresent) {
     d.autoriseDoNotWait = false;
     d.tailleCible.Store(0, 0);
     d.imagesPresentees.store(0, std::memory_order_release);
+    d.session = 0;
+    if (fenetreADetruire) {
+        *fenetreADetruire = d.fenetreDifferee;
+    }
+    d.fenetreDifferee = nullptr;
     return true;
 }
 
@@ -358,9 +421,23 @@ D3D12PresentationStatus EtatPresentationD3D12(int s) {
 
 void FermePresentateurD3D12(int s) {
     if (!EstSessionSecondaire(s)) return;
+    HWND aDetruire = nullptr;
     AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    LibereRessourcesD3D12SousVerrou(s, true);
+    LibereRessourcesD3D12SousVerrou(s, true, &aDetruire);
     ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+}
+
+bool DiffereDestructionFenetreD3D12(int s, HWND window) {
+    if (!EstSessionSecondaire(s) || !window) return false;
+    AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    auto& d = presentateursD3D12[s];
+    const bool enAttente = d.releasePending.load(std::memory_order_acquire);
+    if (enAttente) {
+        d.fenetreDifferee = window;
+    }
+    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    return enAttente;
 }
 
 void ReleaseCompletedPresenters() {
@@ -368,8 +445,10 @@ void ReleaseCompletedPresenters() {
         auto& pending = presentateursD3D12[s].releasePending;
         if (!pending.load(std::memory_order_acquire)) continue;
         if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D12[s])) continue;
-        if (pending.load(std::memory_order_relaxed)) LibereRessourcesD3D12SousVerrou(s, false);
+        HWND aDetruire = nullptr;
+        if (pending.load(std::memory_order_relaxed)) LibereRessourcesD3D12SousVerrou(s, false, &aDetruire);
         ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+        if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
     }
 }
 
@@ -574,7 +653,8 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
     }
 
     AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    if (!LibereRessourcesD3D12SousVerrou(s, false)) {
+    HWND aDetruire = nullptr;
+    if (!LibereRessourcesD3D12SousVerrou(s, false, &aDetruire)) {
         ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
         queue->Release();
         dev->Release();
@@ -583,6 +663,7 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
     auto& d = presentateursD3D12[s];
     d.device = dev;
     d.fileCommandes = queue;
+    d.session = s;
 
     RECT client{};
     GetClientRect(fenetre, &client);
@@ -778,6 +859,7 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
         LibereRessourcesD3D12SousVerrou(s, false);
     }
     ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
     if (ok) {
         char msg[96]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=presenter_ready session=%c backend=d3d12 tearing=%d",
@@ -792,6 +874,7 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
 
 static void PresentImageLocked(int s, std::uint64_t renderStart) {
     auto& d = presentateursD3D12[s];
+    d.session = s;
     if (!d.actif.load(std::memory_order_acquire) || d.enEchec.load(std::memory_order_acquire)
         || !d.swapChain || !d.fileCommandes || !d.device || !d.fence) return;
     if (d.presentEnCours.load(std::memory_order_acquire)) {
@@ -804,6 +887,7 @@ static void PresentImageLocked(int s, std::uint64_t renderStart) {
 
     const UINT64 completedFence = d.fence->GetCompletedValue();
     if (completedFence == UINT64_MAX) {
+        LogErreurD3D12(s, "fence_removed", DXGI_ERROR_DEVICE_REMOVED, d.device);
         d.enEchec.store(true, std::memory_order_release);
         return;
     }
@@ -819,6 +903,7 @@ static void PresentImageLocked(int s, std::uint64_t renderStart) {
         const HRESULT hrResize = d.swapChain->ResizeBuffers(NB_BUFFERS_D3D12, cibleW, cibleH,
                                                             DXGI_FORMAT_R8G8B8A8_UNORM, d.drapeauxSwapChain);
         if (FAILED(hrResize) || !CreeRtvBackBuffersD3D12(s)) {
+            LogErreurD3D12(s, "resize", hrResize, d.device);
             d.enEchec.store(true, std::memory_order_release);
             return;
         }
@@ -868,7 +953,10 @@ static void PresentImageLocked(int s, std::uint64_t renderStart) {
         d.hauteurSource = desc.Height;
     }
 
-    if (FAILED(d.allocateurs[idx]->Reset()) || FAILED(d.listeCommandes->Reset(d.allocateurs[idx], d.pso))) {
+    const HRESULT hrAlloc = d.allocateurs[idx]->Reset();
+    const HRESULT hrCmd = SUCCEEDED(hrAlloc) ? d.listeCommandes->Reset(d.allocateurs[idx], d.pso) : hrAlloc;
+    if (FAILED(hrCmd)) {
+        LogErreurD3D12(s, FAILED(hrAlloc) ? "alloc_reset" : "cmd_reset", hrCmd, d.device);
         d.enEchec.store(true, std::memory_order_release);
         return;
     }
@@ -927,7 +1015,8 @@ static void PresentImageLocked(int s, std::uint64_t renderStart) {
                            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT};
     d.listeCommandes->ResourceBarrier(2, apres);
 
-    if (SUCCEEDED(d.listeCommandes->Close())) {
+    const HRESULT hrClose = d.listeCommandes->Close();
+    if (SUCCEEDED(hrClose)) {
         ID3D12CommandList* listes[]{d.listeCommandes};
         d.completion.BeginSubmission();
         d.fileCommandes->ExecuteCommandLists(1, listes);
@@ -942,6 +1031,7 @@ static void PresentImageLocked(int s, std::uint64_t renderStart) {
             ExecutePresentD3D12(d, idx, renderTicks);
         }
     } else {
+        LogErreurD3D12(s, "cmd_close", hrClose, d.device);
         d.enEchec.store(true, std::memory_order_release);
     }
 }

@@ -31,9 +31,15 @@ void CheckPresenter() {
     const auto pending = EtatPresentationD3D12(1);
     CHECK(!pending.active && pending.imagesPresented == 31);
     CHECK(d.releasePending && d.eventPresent && SetEvent(d.eventPresent));
+    // WM_CLOSE / LibereVue must not destroy an HWND while a swap chain release is still pending.
+    HWND deferred = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+                                    -28000, -28000, 32, 32, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK(deferred && DiffereDestructionFenetreD3D12(1, deferred));
+    CHECK(IsWindow(deferred));
     d.presentEnCours = false;
     ReleaseCompletedPresenters();
     CHECK(!d.releasePending && !d.eventPresent);
+    CHECK(!IsWindow(deferred));
     CHECK(EtatPresentationD3D12(1).imagesPresented == 0);
 }
 

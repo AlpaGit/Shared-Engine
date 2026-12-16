@@ -20,6 +20,7 @@ bool EstPresentateurD3D12Actif(int s);
 D3D12PresentationStatus EtatPresentationD3D12(int s);
 bool ProgrammePresentationD3D12(int s, void* textureUnity);
 void FermePresentateurD3D12(int s);
+bool DiffereDestructionFenetreD3D12(int s, HWND window);
 void ReleaseCompletedPresenters();
 
 } // namespace shared_engine
