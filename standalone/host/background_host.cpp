@@ -122,25 +122,65 @@ bool IncludesExecutable(const wchar_t* commandLine, const wchar_t* executable) {
 
 LaunchTarget ConnectOrClaim(const wchar_t* executable, std::string_view request, const wchar_t* pipeName,
                             const wchar_t* claimName, HMODULE module, DWORD timeoutMs) noexcept {
-    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
-    for (;;) {
-        if (auto pipe = hot_attach::OpenPipe(pipeName, 0)) {
-            return {hot_attach::TryAttach(std::move(pipe), executable, request, module), {}};
+    if (!pipeName || !claimName) return {};
+    try {
+        LaunchTarget target{};
+        std::size_t currentHost = 0;
+        ULONGLONG deadline = GetTickCount64() + timeoutMs;
+
+        const auto selection = SelectHostSlot(
+            MaxSharedHosts,
+            [&](std::size_t hostIndex) -> HostProbeOutcome {
+                if (hostIndex != currentHost) {
+                    currentHost = hostIndex;
+                    deadline = GetTickCount64() + timeoutMs;
+                }
+                const std::wstring indexedPipe = IndexedChannelName(pipeName, hostIndex);
+                if (auto pipe = hot_attach::OpenPipe(indexedPipe.c_str(), 0)) {
+                    auto attached = hot_attach::TryAttach(std::move(pipe), executable, request, module);
+                    if (attached.serverProcess) {
+                        target.attached = std::move(attached);
+                        target.hostIndex = hostIndex;
+                        return HostProbeOutcome::Attached;
+                    }
+                    if (attached.full) {
+                        return HostProbeOutcome::Full;
+                    }
+                    target.attached = std::move(attached);
+                    target.hostIndex = hostIndex;
+                    return HostProbeOutcome::Abort;
+                }
+                const DWORD error = GetLastError();
+                if (error == ERROR_FILE_NOT_FOUND) {
+                    // Owning this object elects the process that will initialize Unity for this host slot.
+                    const std::wstring indexedClaim = IndexedChannelName(claimName, hostIndex);
+                    SetLastError(ERROR_SUCCESS);
+                    HANDLE mutex = CreateMutexExW(nullptr, indexedClaim.c_str(), 0, SYNCHRONIZE);
+                    const DWORD claimError = GetLastError();
+                    if (!mutex) return HostProbeOutcome::Abort;
+                    hot_attach::Handle claim(mutex);
+                    if (claimError != ERROR_ALREADY_EXISTS) {
+                        target.claim = std::move(claim);
+                        target.hostIndex = hostIndex;
+                        return HostProbeOutcome::Claimed;
+                    }
+                    return HostProbeOutcome::Wait;
+                }
+                return error == ERROR_PIPE_BUSY ? HostProbeOutcome::Wait : HostProbeOutcome::Abort;
+            },
+            [&](std::size_t) -> bool {
+                if (GetTickCount64() >= deadline) return false;
+                Sleep(50);
+                return true;
+            });
+
+        if (selection.outcome == HostProbeOutcome::Attached || selection.outcome == HostProbeOutcome::Claimed
+            || target.attached.unconfirmed) {
+            return target;
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND) {
-            // Owning this object elects the process that will initialize Unity.
-            SetLastError(ERROR_SUCCESS);
-            HANDLE mutex = CreateMutexExW(nullptr, claimName, 0, SYNCHRONIZE);
-            const DWORD claimError = GetLastError();
-            if (!mutex) return {};
-            hot_attach::Handle claim(mutex);
-            if (claimError != ERROR_ALREADY_EXISTS) return {{}, std::move(claim)};
-        } else if (error != ERROR_PIPE_BUSY) {
-            return {};
-        }
-        if (GetTickCount64() >= deadline) return {};
-        Sleep(50);
+        return {};
+    } catch (...) {
+        return {};
     }
 }
 

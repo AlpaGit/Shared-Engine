@@ -35,6 +35,8 @@ struct AttachResult {
     Handle serverProcess;
     // A submitted request may have been accepted even if its reply was lost.
     bool unconfirmed = false;
+    // The host rejected the request because all secondary slots are occupied.
+    bool full = false;
     char sessionLetter = '\0';
     bool canWait = false;
 };

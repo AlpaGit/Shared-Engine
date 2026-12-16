@@ -19,6 +19,7 @@ endfunction()
 
 add_shared_test(audio_policy audio_policy_tests.cpp)
 add_shared_test(host_idle host_idle_tests.cpp)
+add_shared_test(host_pool host_pool_tests.cpp)
 add_shared_test(scene_sweep scene_sweep_tests.cpp)
 add_shared_test(frame_presentation frame_presentation_tests.cpp)
 add_shared_test(window_occlusion window_occlusion_tests.cpp)
