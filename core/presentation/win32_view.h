@@ -15,7 +15,7 @@ struct ViewFrame {
 
 ViewFrame PrepareViewFrame(std::uint64_t frame);
 void PresentViewFrame(const ViewFrame& viewFrame);
-void MaintientCadencePremierPlan(int focus);
+void MaintientCadencePremierPlan(int focus, bool allowUnfocusedCap = false, bool hasVisibleView = false);
 void RecordPresentedFrames(int slot, bool foreground, std::uint64_t count);
 void ActualiseVue(int s, const ViewFrame& frame);
 

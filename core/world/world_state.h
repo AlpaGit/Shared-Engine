@@ -374,7 +374,7 @@ void AppliqueCoucheArbre(void* racine, int couche,
                          bool inclutInactifs = true);
 bool LitRacinesScene(SceneUnity scene, void**& objets, std::uint32_t& nombre);
 unsigned RepareCouchesArbreSessionA(void* racine);
-void SynchroniseCouchesEntitesSecondaires();
+void SynchroniseCouchesEntitesSecondaires(int sessionCible = SESSION_INDETERMINEE);
 void SynchroniseCouchesScenes(int firstReadyScene = SESSION_INDETERMINEE);
 void MaintientMasqueCamera(void* camera, int s);
 void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* original, const void* methode);

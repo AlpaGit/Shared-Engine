@@ -66,35 +66,71 @@ bool LitBornesVisiblesFenetre(HWND hwnd, RECT& outRect, FnDwmGetWindowAttribute 
     return GetWindowRect(hwnd, &outRect) && outRect.right > outRect.left && outRect.bottom > outRect.top;
 }
 
+bool EstMasqueeDwm(HWND fenetre, FnDwmGetWindowAttribute dwmAttr) {
+    DWORD cloaked = 0;
+    return dwmAttr && SUCCEEDED(dwmAttr(fenetre, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0;
+}
+
+bool AjouteSurfaceOpaque(OcclusionCoverage& coverage, HWND fenetre, const RECT& limites) {
+    RECT box{};
+    const int type = GetWindowRgnBox(fenetre, &box);
+    // Win32 returns ERROR for ordinary windows without an explicit region.
+    if (type == ERROR) {
+        return coverage.AddOccluder({limites.left, limites.top, limites.right, limites.bottom});
+    }
+    if (type == NULLREGION) return false;
+
+    // Regions start at the outer window corner, including invisible resize borders.
+    // GetWindowRect must use the same physical pixels as DWM's visible bounds.
+    RECT cadre{};
+    const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+    if (!previous) return false;
+    const BOOL lu = GetWindowRect(fenetre, &cadre);
+    SetThreadDpiAwarenessContext(previous);
+    if (!lu) return false;
+    auto ajoute = [&](RECT rect) {
+        RECT visible{};
+        return OffsetRect(&rect, cadre.left, cadre.top) && IntersectRect(&visible, &limites, &rect)
+            && coverage.AddOccluder({visible.left, visible.top, visible.right, visible.bottom});
+    };
+    if (type == SIMPLEREGION) return ajoute(box);
+
+    // Never approximate a fragmented region by its bounding box: holes may expose the view.
+    struct {
+        RGNDATAHEADER header;
+        RECT rects[OcclusionCoverage::MaxPieces];
+    } data{};
+    const HRGN region = CreateRectRgn(0, 0, 0, 0);
+    if (!region) return false;
+    const DWORD bytes = GetWindowRgn(fenetre, region) == COMPLEXREGION
+        ? GetRegionData(region, sizeof(data), reinterpret_cast<RGNDATA*>(&data)) : 0;
+    DeleteObject(region);
+    if (bytes < sizeof(data.header) || bytes > sizeof(data)
+        || data.header.nCount > (bytes - sizeof(data.header)) / sizeof(RECT)) return false;
+    for (DWORD i = 0; i < data.header.nCount; ++i) {
+        if (ajoute(data.rects[i])) return true;
+    }
+    return false;
+}
+
 bool EstFenetreTotalementRecouverte(HWND cible, HWND avantPlan) {
     if (!cible || !IsWindowVisible(cible) || IsIconic(cible)) return true;
     if (avantPlan == cible) return false;
     const auto dwmAttr = ResoutDwmGetWindowAttribute();
+    if (EstMasqueeDwm(cible, dwmAttr)) return true;
     RECT rcCible{};
     if (!LitBornesVisiblesFenetre(cible, rcCible, dwmAttr)) return false;
 
-    const DWORD pidCourant = GetCurrentProcessId();
-    constexpr DWORD ATTR_CLOAKED = 14;
+    OcclusionCoverage coverage({rcCible.left, rcCible.top, rcCible.right, rcCible.bottom});
+    const HWND hote = HoteUnityNeutre() ? SurfaceHoteUnity() : nullptr;
     int iter = 0;
     for (HWND w = GetWindow(cible, GW_HWNDPREV); w && iter < 64; w = GetWindow(w, GW_HWNDPREV), ++iter) {
-        if (!IsWindowVisible(w) || IsIconic(w)) continue;
-        // DWM can cloak the host or a view on another virtual desktop, even within this process.
-        if (dwmAttr) {
-            DWORD cloaked = 0;
-            if (SUCCEEDED(dwmAttr(w, ATTR_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) continue;
-        }
-        DWORD pidW = 0;
-        GetWindowThreadProcessId(w, &pidW);
-        if (pidW != pidCourant) {
-            const LONG_PTR exStyle = GetWindowLongPtrW(w, GWL_EXSTYLE);
-            if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) continue;
-        }
-        RECT rcW{};
-        if (!LitBornesVisiblesFenetre(w, rcW, dwmAttr)) continue;
-        if (rcW.left <= rcCible.left && rcW.top <= rcCible.top
-            && rcW.right >= rcCible.right && rcW.bottom >= rcCible.bottom) {
-            return true;
-        }
+        if (w == hote || !IsWindowVisible(w) || IsIconic(w) || EstMasqueeDwm(w, dwmAttr)) continue;
+        const LONG_PTR exStyle = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) continue;
+        RECT rcW{}, intersection{};
+        if (!LitBornesVisiblesFenetre(w, rcW, dwmAttr) || !IntersectRect(&intersection, &rcCible, &rcW)) continue;
+        if (AjouteSurfaceOpaque(coverage, w, intersection)) return true;
     }
     return false;
 }

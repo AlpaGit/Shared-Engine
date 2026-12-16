@@ -277,7 +277,7 @@ void ConfigureStandaloneGcEnvironment() noexcept {
 }
 
 std::optional<int> RunFirstHost(HINSTANCE inst, LPCWSTR dataDir, LPCWSTR cmdLine, const wchar_t* executable,
-                               hot_attach::LaunchPayload& payload) {
+                               hot_attach::LaunchPayload& payload, std::size_t hostIndex) {
     background_host::Bootstrap host;
     try {
         if (!shared_engine::CanStartStandaloneHost(executable)) {
@@ -311,7 +311,10 @@ std::optional<int> RunFirstHost(HINSTANCE inst, LPCWSTR dataDir, LPCWSTR cmdLine
     payload.Clear();
     shared_engine::standalone::StartupLoadingWindow loading(shared_engine::moduleHandle, executable);
     loading.ObserveLocalView(shared_engine::GetHostConfig().secondaryWindowClass, shared_engine::PREMIERE_SESSION_SECONDAIRE);
-    shared_engine::Log("host=started mode=launcher_process");
+    char startedMsg[96]{};
+    _snprintf_s(startedMsg, sizeof(startedMsg), _TRUNCATE,
+                "host=started mode=launcher_process slot=%zu", hostIndex + 1);
+    shared_engine::Log(startedMsg);
     return g_origUnityMain2(inst, dataDir, host.CommandLine(), SW_HIDE);
 }
 
@@ -321,19 +324,26 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR dataDir, LPWSTR cmdLine, int s
     wchar_t executable[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
     if (length && length < MAX_PATH && payload.ReadFromEnvironment()) {
-        shared_engine::OpenJournal();
         const auto& config = shared_engine::GetHostConfig();
-        const auto target = background_host::ConnectOrClaim(executable, payload.View(), config.hotAttachPipeName,
-                                                            config.hotAttachMutexName, shared_engine::moduleHandle);
-        if (target.claim) {
-            if (const auto code = RunFirstHost(inst, dataDir, cmdLine, executable, payload)) return *code;
+        auto target = background_host::ConnectOrClaim(executable, payload.View(), config.hotAttachPipeName,
+                                                      config.hotAttachMutexName, shared_engine::moduleHandle);
+        const auto journalDecision = background_host::DecideLaunchJournal(
+            static_cast<bool>(target.claim), static_cast<bool>(target.attached.serverProcess));
+        if (journalDecision == background_host::LaunchJournalDecision::OpenForHost) {
+            background_host::SelectActiveHostIndex(target.hostIndex);
+            shared_engine::OpenJournal();
+            if (const auto code = RunFirstHost(inst, dataDir, cmdLine, executable, payload, target.hostIndex)) return *code;
+            target.claim.reset();
         }
         payload.Clear();
-        if (target.attached.serverProcess) {
+        if (journalDecision == background_host::LaunchJournalDecision::SkipForRelay) {
+            // Relay-only launcher processes hand off their account to the active host and wait;
+            // keep the diagnostic directory clean by avoiding empty per-relay log files.
             SetEnvironmentVariableA("ZAAP_HASH", nullptr);
             hot_attach::WaitForServerExit(target.attached);
             return 0;
         }
+        shared_engine::OpenJournal();
         if (target.attached.unconfirmed) {
             shared_engine::Log("hot_attach=unconfirmed");
             return ERROR_TIMEOUT;

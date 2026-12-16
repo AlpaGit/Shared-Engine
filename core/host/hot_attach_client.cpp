@@ -217,7 +217,8 @@ AttachResult TryAttach(Handle pipe, const wchar_t* expectedExecutable, std::stri
     const bool submitted = exchange->Begin(payload);
     const auto reply = submitted ? exchange->ReadReply(static_cast<DWORD>(payload.size()), deadline) : std::string_view{};
     exchange->Close();
-    if (!submitted || reply == "FULL" || reply == "ERR") return {};
+    if (!submitted || reply == "ERR") return {};
+    if (reply == "FULL") return {{}, false, true};
 
     if (reply.compare(0, 3, "OK:") == 0) {
         ULONG replyPid = 0;
@@ -225,7 +226,7 @@ AttachResult TryAttach(Handle pipe, const wchar_t* expectedExecutable, std::stri
         const auto parsed = std::from_chars(reply.data() + 3, end, replyPid);
         if (parsed.ec == std::errc{} && replyPid == serverPid && (parsed.ptr == end || *parsed.ptr == ':')) {
             const char session = end - parsed.ptr == 2 ? parsed.ptr[1] : '\0';
-            return {std::move(process), false, session, canWait};
+            return {std::move(process), false, false, session, canWait};
         }
     }
     return {{}, true};

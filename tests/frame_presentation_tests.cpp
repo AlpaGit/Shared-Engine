@@ -23,11 +23,12 @@ void LoadingViewsReceiveTheirFirstFrame() {
         CHECK(plan.visibleCount == 1);
         CHECK(plan.render.count() == 3);
         CHECK(plan.render.test(0) && plan.render.test(1) && plan.render.test(5));
+        CHECK(plan.visible == plan.render);
     }
 
     views.fill(ViewPresentation::Inactive);
     const auto plan = SchedulePresentation(60, views, false);
-    CHECK(plan.visibleCount == 0 && plan.render.none());
+    CHECK(plan.visibleCount == 0 && plan.render.none() && plan.visible.none());
 }
 
 void VisibleBackgroundUsesOneBudgetPerFrame() {
@@ -46,9 +47,12 @@ void VisibilitySetsCadenceWithoutChangingDeclaredWindowOrder() {
     views[3] = ViewPresentation::VisibleBackground;
     views[5] = ViewPresentation::VisibleBackground;
 
-    const auto threeVisible = SchedulePresentation(2, views, false);
-    CHECK(threeVisible.visibleCount == 3);
-    CHECK(threeVisible.render.count() == 2 && threeVisible.render.test(3));
+    const auto threeVisibleTurn0 = SchedulePresentation(0, views, false);
+    CHECK(threeVisibleTurn0.visibleCount == 3);
+    CHECK(threeVisibleTurn0.render.count() == 2 && threeVisibleTurn0.render.test(3));
+    const auto threeVisibleIdle = SchedulePresentation(2, views, false);
+    CHECK(threeVisibleIdle.visibleCount == 3);
+    CHECK(threeVisibleIdle.render.count() == 1 && threeVisibleIdle.render.test(0));
     const auto fourVisible = SchedulePresentation(2, views, true);
     CHECK(fourVisible.visibleCount == 4);
     CHECK(fourVisible.render.count() == 1 && fourVisible.render.test(0));
@@ -64,12 +68,39 @@ void CoveredPreviewsAreStaggeredAcrossEverySlot() {
     std::array<unsigned, MAX_SECONDAIRES> counts{};
     for (std::uint64_t frame = 0; frame < 5 * CoveredPreviewFrameInterval; ++frame) {
         const auto plan = SchedulePresentation(frame, views, false);
-        CHECK(plan.visibleCount == 0 && plan.render.count() <= 1);
+        CHECK(plan.visibleCount == 0 && plan.visible.none() && plan.render.count() <= 1);
         for (std::size_t slot = 0; slot < views.size(); ++slot) {
             if (plan.render.test(slot)) ++counts[slot];
         }
     }
     for (unsigned count : counts) CHECK(count == 5);
+}
+
+void CoveredPreviewsAvoidVisibleBackgroundCollisions() {
+    using shared_engine::CoveredPreviewFrameInterval;
+
+    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    views.fill(ViewPresentation::Covered);
+    views[0] = ViewPresentation::Foreground;
+    views[1] = ViewPresentation::VisibleBackground;
+
+    std::array<unsigned, MAX_SECONDAIRES> counts{};
+    for (std::uint64_t frame = 0; frame < 3 * CoveredPreviewFrameInterval; ++frame) {
+        const auto plan = SchedulePresentation(frame, views, false);
+        CHECK(plan.visibleCount == 2);
+        CHECK(plan.visible.test(0) && plan.visible.test(1) && plan.visible.count() == 2);
+        CHECK(plan.render.test(0));
+        // Never collide a Covered preview with VisibleBackground when idle frames exist.
+        CHECK(plan.render.count() <= 2);
+        for (std::size_t slot = 0; slot < views.size(); ++slot) {
+            if (plan.render.test(slot)) ++counts[slot];
+        }
+    }
+    CHECK(counts[0] == 3 * CoveredPreviewFrameInterval);
+    CHECK(counts[1] == CoveredPreviewFrameInterval);
+    for (std::size_t slot = 2; slot < views.size(); ++slot) {
+        CHECK(counts[slot] == 3);
+    }
 }
 
 void TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz() {
@@ -78,7 +109,7 @@ void TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz() {
     using shared_engine::CoveredPreviewMinIntervalMs;
     using shared_engine::NeutralHostMinIntervalMs;
 
-    // Rounding to 15.625 ms Windows ticks must preserve every preview slot at 60 Hz.
+    // Rounding to 15.625 ms Windows ticks must preserve every 1 Hz preview slot at 60 Hz.
     std::uint64_t lastCovered60 = 0;
     unsigned coveredRenders60 = 0;
     for (std::uint64_t frame = 0; frame < 300; ++frame) {
@@ -89,9 +120,9 @@ void TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz() {
             ++coveredRenders60;
         }
     }
-    CHECK(coveredRenders60 == 25);
+    CHECK(coveredRenders60 == 5);
 
-    // At 240 Hz three preview slots span exactly 150 ms. At 250 Hz they span only 144 ms.
+    // At 240 Hz and 250 Hz, time gating caps covered previews to ~1 Hz.
     const auto checkRate = [](unsigned hz, unsigned previews, unsigned hostFrames) {
         std::uint64_t lastCovered = 0, lastNeutral = 0;
         unsigned coveredRenders = 0, neutralRenders = 0;
@@ -105,8 +136,8 @@ void TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz() {
         CHECK(coveredRenders == previews);
         CHECK(neutralRenders == hostFrames);
     };
-    checkRate(240, 34, 5);
-    checkRate(250, 25, 4);
+    checkRate(240, 5, 5);
+    checkRate(250, 5, 4);
 }
 
 void ThrottleUsesTheLastAcceptedFrameAcrossClockWrap() {
@@ -126,6 +157,7 @@ int main() {
     VisibleBackgroundUsesOneBudgetPerFrame();
     VisibilitySetsCadenceWithoutChangingDeclaredWindowOrder();
     CoveredPreviewsAreStaggeredAcrossEverySlot();
+    CoveredPreviewsAvoidVisibleBackgroundCollisions();
     TimeGatedThrottlingCapsHighRefreshRatesAndPreserves60Hz();
     ThrottleUsesTheLastAcceptedFrameAcrossClockWrap();
 }

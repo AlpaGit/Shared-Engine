@@ -59,9 +59,11 @@ void ActualiseBudgetNetGzk(int trame) {
     if (seuilBudgetNetTicks == 0) {
         LARGE_INTEGER freq{};
         QueryPerformanceFrequency(&freq);
+        // Keep secondary network bursts under 2 ms/frame so group movements spread across frames
+        // instead of stacking multi-session skin/entity updates in a single frame.
         seuilBudgetNetTicks = (freq.QuadPart > 0)
-            ? (static_cast<std::uint64_t>(freq.QuadPart) * 4ULL / 1000ULL)
-            : 40000ULL;
+            ? (static_cast<std::uint64_t>(freq.QuadPart) * 2ULL / 1000ULL)
+            : 20000ULL;
     }
     if (trame >= 0 && trame != trameBudgetNetGzk) {
         trameBudgetNetGzk = trame;

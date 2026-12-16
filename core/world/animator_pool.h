@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -45,9 +46,88 @@ constexpr unsigned ComputeActiveExtraAnimatorWorkers(int queueSize, unsigned max
     return active;
 }
 
+enum class Animator2DBufferState : std::int32_t {
+    Ready = 0,
+    Running = 1,
+    Pending = 2,
+};
+
+struct Animator2DPacingInput {
+    float now = 0.0f;
+    float lastFrameTime = 0.0f;
+    std::int32_t frameRate = 0;
+    std::int32_t currentFrame = 0;
+    std::int32_t frameCount = 0;
+    Animator2DBufferState bufferState = Animator2DBufferState::Ready;
+    std::int32_t storedFrameIndex = -1;
+    bool sessionRendered = true;
+    bool looping = false;
+    bool initialized = false;
+    bool active = false;
+    bool suspended = false;
+    bool paused = false;
+    bool freezeAtZero = false;
+    bool forceRefresh = false;
+    bool hasPendingAnimation = false;
+};
+
+enum class Animator2DPacingAction : std::uint8_t {
+    None = 0,
+    HoldUnrendered,
+    ClampToBufferedStep,
+};
+
+struct Animator2DPacingDecision {
+    Animator2DPacingAction action = Animator2DPacingAction::None;
+    float adjustedLastFrameTime = 0.0f;
+};
+
+// Keeps Animator2D out of its synchronous ComputeUnbufferedFrame fallback:
+// 1. Looping animators in non-rendered secondary views stay just below the step
+//    threshold so hidden views neither rebuild meshes nor flood the worker queue,
+//    and advance by one pre-buffered frame on their next rendered preview.
+// 2. After a frame spike, a rendered looping animator whose next frame is already
+//    buffered (Pending) clamps its step to 1 frame instead of skipping past the
+//    buffered frame and locking the main thread in a cache-miss death spiral.
+inline Animator2DPacingDecision ComputeAnimator2DPacing(const Animator2DPacingInput& in) noexcept {
+    if (!in.initialized || !in.active || in.suspended || in.paused || in.freezeAtZero) return {};
+    if (!in.looping || in.forceRefresh || in.hasPendingAnimation) return {};
+    if (in.frameRate <= 0 || in.frameCount <= 1) return {};
+    if (!std::isfinite(in.now) || !std::isfinite(in.lastFrameTime)) return {};
+
+    const float frameDuration = 1.0f / static_cast<float>(in.frameRate);
+    const float elapsed = in.now - in.lastFrameTime;
+    if (!(elapsed > 0.0f) || !std::isfinite(elapsed)) return {};
+
+    constexpr float SingleStepFraction = 1.10f;
+
+    if (!in.sessionRendered) {
+        // Keep elapsed time until a step is actually due. A fixed fractional gap
+        // can exceed the engine tick and indefinitely starve a background loop.
+        if (elapsed < frameDuration) return {};
+        float target = in.now - std::nextafter(frameDuration, 0.0f);
+        // At long uptimes the timestamp itself can round back onto the step.
+        if (in.now - target >= frameDuration) target = std::nextafter(target, in.now);
+        return {Animator2DPacingAction::HoldUnrendered, target};
+    }
+
+    const int deltaFrames = static_cast<int>(elapsed / frameDuration);
+    if (deltaFrames < 2) return {};
+    if (in.bufferState != Animator2DBufferState::Pending) return {};
+    const std::int32_t expectedNext = in.currentFrame >= 0
+        ? ((in.currentFrame + 1) % in.frameCount)
+        : 0;
+    if (in.storedFrameIndex != expectedNext) return {};
+
+    const float target = in.now - frameDuration * SingleStepFraction;
+    if (static_cast<int>((in.now - target) / frameDuration) != 1) return {};
+    return {Animator2DPacingAction::ClampToBufferedStep, target};
+}
+
 #ifdef DOFUS_SHARED_ENGINE
 bool LieApiPoolAnimator2D(void* jeu);
 void MaintientPoolAnimator2D(std::uint64_t maintenantMs = 0);
+void CadenceAnimators2D(std::uint32_t masqueSessionsRendues);
 #endif
 
 } // namespace shared_engine

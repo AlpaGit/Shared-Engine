@@ -19,6 +19,7 @@ endfunction()
 
 add_shared_test(audio_policy audio_policy_tests.cpp)
 add_shared_test(host_idle host_idle_tests.cpp)
+add_shared_test(host_pool host_pool_tests.cpp)
 add_shared_test(scene_sweep scene_sweep_tests.cpp)
 add_shared_test(frame_presentation frame_presentation_tests.cpp)
 add_shared_test(window_occlusion window_occlusion_tests.cpp)
@@ -118,10 +119,13 @@ if(WIN32 AND MSVC)
     target_link_libraries(d3d12_warp PRIVATE dxgi d3d12 Threads::Threads)
     add_shared_test(window_placement window_placement_tests.cpp)
     target_link_libraries(window_placement PRIVATE user32)
+    add_shared_test(d3d11_warp d3d11_warp_tests.cpp ../core/presentation/renderers/d3d11_presenter.cpp)
+    target_compile_definitions(d3d11_warp PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
+    target_link_libraries(d3d11_warp PRIVATE user32 d3d11 dxgi)
     add_shared_test(window_visibility window_visibility_tests.cpp ../core/presentation/window_visibility.cpp
         ../core/presentation/window_reveal.cpp)
     target_compile_definitions(window_visibility PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
-    target_link_libraries(window_visibility PRIVATE user32)
+    target_link_libraries(window_visibility PRIVATE user32 gdi32 dwmapi)
     add_shared_test(window_lifecycle window_lifecycle_tests.cpp ../core/presentation/window_reveal.cpp
         ../core/presentation/window_visibility.cpp
         ../core/presentation/renderers/gdi_presenter.cpp)
@@ -169,7 +173,7 @@ if(WIN32 AND MSVC)
     target_compile_definitions(audio_playback PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
 
     set(domain_headers audio/audio_bindings audio/audio_playback engine_types input/input_state presentation/renderers/gdi_presenter
-        presentation/renderers/d3d12_presenter presentation/renderers/d3d12_completion presentation/window_placement
+        presentation/renderers/d3d11_presenter presentation/renderers/d3d12_presenter presentation/renderers/d3d12_completion presentation/window_placement
         presentation/view_api presentation/view_state presentation/frame_rate_policy
         presentation/window_reveal presentation/window_occlusion presentation/window_visibility
         presentation/renderers/dib_buffers
@@ -188,6 +192,7 @@ if(WIN32 AND MSVC)
         ../core/world/world_entities.cpp
         ../core/sessions/session_options.cpp ../core/sessions/session_view_callbacks.cpp
         ../core/presentation/win32_view.cpp ../core/presentation/view_api.cpp
+        ../core/presentation/renderers/d3d11_presenter.cpp
         ../core/presentation/renderers/d3d12_presenter.cpp
         ../core/input/ui_event_bindings.cpp
         ../core/input/input_devices.cpp ../core/sessions/session_network.cpp

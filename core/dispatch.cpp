@@ -1337,9 +1337,19 @@ void Tick(void* compositor) {
             DraineRafraichissementsCarteUi();
             const auto viewFrame = PrepareViewFrame(compteurTramesRendu);
             if (viewFrame.hasViews) {
-                MaintientCadencePremierPlan(viewFrame.focusedSession);
+                MaintientCadencePremierPlan(
+                    viewFrame.focusedSession, viewFrame.hasFirstFrame, viewFrame.presentation.visibleCount > 0);
+                std::uint32_t masqueSessionsAnimees = 0;
+                for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
+                    const std::size_t idx = static_cast<std::size_t>(s - PREMIERE_SESSION_SECONDAIRE);
+                    // Covered taskbar previews do not need Animator2D loops to advance or flood workers.
+                    if (viewFrame.presentation.render.test(idx) && viewFrame.presentation.visible.test(idx)) {
+                        masqueSessionsAnimees |= (1u << s);
+                    }
+                }
                 __try {
                     MaintientPoolAnimator2D();
+                    CadenceAnimators2D(masqueSessionsAnimees);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                 }
                 DraineFilesReseauDifferees();

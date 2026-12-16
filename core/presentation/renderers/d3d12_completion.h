@@ -4,8 +4,9 @@
 
 namespace shared_engine {
 
-// Accessed under the presenter's lock. A submission can outlive a failed
-// Present or Signal. Only a completed fence or device removal retires it.
+// The presenter lock protects submission and retirement. While presentEnCours
+// is set, the presenting thread alone owns completion. A failed Present or
+// Signal still needs a completed fence or device removal before retirement.
 class D3D12Completion {
 public:
     void BeginSubmission() noexcept { needsSignal_ = true; }

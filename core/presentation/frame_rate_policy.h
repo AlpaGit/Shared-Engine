@@ -22,6 +22,8 @@ public:
         if (!initial_ && CanLearn(current)) initial_ = current;
     }
 
+    std::optional<int> Initial() const noexcept { return initial_; }
+
     FrameRateDecision Select(int current, bool switched, std::optional<int> saved,
                              std::optional<int> active) const noexcept {
         const int fallback = initial_.value_or(active.value_or(-1));
@@ -35,6 +37,30 @@ public:
 private:
     std::optional<int> initial_;
 };
+
+inline constexpr int UnfocusedVisibleFpsCap = 30;
+inline constexpr int UnfocusedHiddenFpsCap = 20;
+
+struct UnfocusedFrameRateDecision {
+    int target;
+    bool apply;
+};
+
+// Cap unfocused engines (especially secondary hosts in multi-engine setups and
+// alt-tabbed sessions) without raising above the user's active cap or Unity's
+// own lower background cap (e.g. 8 FPS).
+constexpr UnfocusedFrameRateDecision SelectUnfocusedFrameRate(
+    int current, bool hasVisibleView, int engineAppliedCap,
+    std::optional<int> activePreference) noexcept {
+    if (current == 0) return {0, false};
+    int cap = hasVisibleView ? UnfocusedVisibleFpsCap : UnfocusedHiddenFpsCap;
+    if (activePreference && *activePreference > 0 && *activePreference < cap) {
+        cap = *activePreference;
+    }
+    if (current < 0 || current > cap) return {cap, true};
+    if (engineAppliedCap > 0 && current == engineAppliedCap && current < cap) return {cap, true};
+    return {current, false};
+}
 
 struct MipmapStreamingDecision {
     bool apply;

@@ -101,10 +101,33 @@ HWINEVENTHOOK background_host::ObserveWindowCreation() {
                            GetCurrentProcessId(), 0, WINEVENT_INCONTEXT);
 }
 
+namespace {
+
+constexpr wchar_t BaseHotAttachPipeName[] = L"\\\\.\\pipe\\DofusSharedEngineHotAttach";
+constexpr wchar_t BaseHotAttachMutexName[] = L"Local\\DofusSharedEngineHotAttachInit";
+wchar_t activeHotAttachPipeName[128] = L"\\\\.\\pipe\\DofusSharedEngineHotAttach";
+wchar_t activeHotAttachMutexName[128] = L"Local\\DofusSharedEngineHotAttachInit";
+
+} // namespace
+
+void background_host::SelectActiveHostIndex(std::size_t hostIndex) noexcept {
+    if (hostIndex == 0) {
+        _snwprintf_s(activeHotAttachPipeName, std::size(activeHotAttachPipeName), _TRUNCATE,
+                     L"%s", BaseHotAttachPipeName);
+        _snwprintf_s(activeHotAttachMutexName, std::size(activeHotAttachMutexName), _TRUNCATE,
+                     L"%s", BaseHotAttachMutexName);
+    } else {
+        _snwprintf_s(activeHotAttachPipeName, std::size(activeHotAttachPipeName), _TRUNCATE,
+                     L"%s-%zu", BaseHotAttachPipeName, hostIndex + 1);
+        _snwprintf_s(activeHotAttachMutexName, std::size(activeHotAttachMutexName), _TRUNCATE,
+                     L"%s-%zu", BaseHotAttachMutexName, hostIndex + 1);
+    }
+}
+
 const HostConfig& GetHostConfig() {
-    static constexpr HostConfig kConfig{
-        L"\\\\.\\pipe\\DofusSharedEngineHotAttach",
-        L"Local\\DofusSharedEngineHotAttachInit",
+    static const HostConfig kConfig{
+        activeHotAttachPipeName,
+        activeHotAttachMutexName,
         "DOFUS_SHARED_HOT_ATTACH",
         background_host::HotAttachEnvironment,
         L"DOFUS_SHARED_PERF",

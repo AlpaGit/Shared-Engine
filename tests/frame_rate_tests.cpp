@@ -19,10 +19,11 @@ float mipmapBudget = 0.0f;
 int mipmapMaxReduction = 0;
 int mipmapWrites = 0;
 
-void TickRate(int focus, int observed, int expected, bool shouldWrite) {
+void TickRate(int focus, int observed, int expected, bool shouldWrite,
+              bool allowUnfocusedCap = false, bool hasVisibleView = false) {
     const auto previous = writes;
     current = observed;
-    shared_engine::MaintientCadencePremierPlan(focus);
+    shared_engine::MaintientCadencePremierPlan(focus, allowUnfocusedCap, hasVisibleView);
     CHECK(current == expected && writes == previous + (shouldWrite ? 1 : 0));
     CHECK(audioFocus == focus && shared_engine::dernierFocusCadence == focus);
 }
@@ -108,4 +109,35 @@ int main() {
     mipmapWrites = 0;
     TickRate(1, 120, 120, false);
     CHECK(mipmapActive && mipmapBudget == 512.0f && mipmapMaxReduction == 1 && mipmapWrites == 3 && mipmapNotices == 1);
+
+    // Unfocused engine policy: cap unlimited/high rates without overriding lower native/user caps.
+    {
+        const auto d0 = SelectUnfocusedFrameRate(0, false, 0, -1);
+        CHECK(!d0.apply && d0.target == 0);
+        const auto hidden = SelectUnfocusedFrameRate(-1, false, 0, -1);
+        CHECK(hidden.apply && hidden.target == UnfocusedHiddenFpsCap);
+        const auto steadyHidden = SelectUnfocusedFrameRate(UnfocusedHiddenFpsCap, false, UnfocusedHiddenFpsCap, -1);
+        CHECK(!steadyHidden.apply);
+        const auto revealed = SelectUnfocusedFrameRate(UnfocusedHiddenFpsCap, true, UnfocusedHiddenFpsCap, -1);
+        CHECK(revealed.apply && revealed.target == UnfocusedVisibleFpsCap);
+        const auto coveredAgain = SelectUnfocusedFrameRate(UnfocusedVisibleFpsCap, false, UnfocusedVisibleFpsCap, -1);
+        CHECK(coveredAgain.apply && coveredAgain.target == UnfocusedHiddenFpsCap);
+        const auto nativeLower = SelectUnfocusedFrameRate(8, true, UnfocusedHiddenFpsCap, -1);
+        CHECK(!nativeLower.apply && nativeLower.target == 8);
+        const auto userLower = SelectUnfocusedFrameRate(15, true, 0, 15);
+        CHECK(!userLower.apply && userLower.target == 15);
+        const auto userLowerFromUnlimited = SelectUnfocusedFrameRate(-1, true, 0, 15);
+        CHECK(userLowerFromUnlimited.apply && userLowerFromUnlimited.target == 15);
+    }
+
+    // End-to-end unfocused cap and instant foreground restore for secondary and primary views.
+    TickRate(2, -1, -1, false, true, true);
+    TickRate(SESSION_INDETERMINEE, -1, UnfocusedHiddenFpsCap, true, true, false);
+    TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedHiddenFpsCap, false, true, false);
+    TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedVisibleFpsCap, true, true, true);
+    TickRate(SESSION_INDETERMINEE, UnfocusedVisibleFpsCap, UnfocusedHiddenFpsCap, true, true, false);
+    TickRate(2, UnfocusedHiddenFpsCap, -1, true, true, true);
+    TickRate(1, -1, 120, true, true, true);
+    TickRate(SESSION_INDETERMINEE, 120, UnfocusedVisibleFpsCap, true, true, true);
+    TickRate(0, UnfocusedVisibleFpsCap, 120, true, true, true);
 }

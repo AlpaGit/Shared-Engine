@@ -18,6 +18,7 @@ CORE_SOURCES = tuple(CORE_DIR / source for source in (
     "runtime/native_exception.cpp",
     "runtime/view_diagnostics.cpp",
     "runtime/presentation_bindings.cpp",
+    "presentation/renderers/d3d11_presenter.cpp",
     "presentation/renderers/d3d12_presenter.cpp",
     "presentation/renderers/gdi_presenter.cpp",
     "presentation/win32_view.cpp",

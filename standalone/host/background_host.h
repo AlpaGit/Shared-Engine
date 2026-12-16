@@ -2,6 +2,7 @@
 
 #include "background_surface.h"
 #include "host/hot_attach_client.h"
+#include "host_pool_policy.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -16,10 +17,12 @@ inline constexpr DWORD StartupTimeoutMs = 60000;
 struct LaunchTarget {
     hot_attach::AttachResult attached;
     hot_attach::Handle claim;
+    std::size_t hostIndex = 0;
 };
 
 LaunchTarget ConnectOrClaim(const wchar_t* executable, std::string_view request, const wchar_t* pipeName,
                             const wchar_t* claimName, HMODULE module, DWORD timeoutMs = StartupTimeoutMs) noexcept;
+void SelectActiveHostIndex(std::size_t hostIndex) noexcept;
 HWINEVENTHOOK ObserveWindowCreation();
 
 class Bootstrap {

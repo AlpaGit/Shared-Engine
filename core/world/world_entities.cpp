@@ -444,16 +444,33 @@ static void RepareCouchesParentTuilesA() {
 
 // Check active entities and effects before rendering. New Animator2D children
 // can appear on layer 0 between full sweeps. Static tiles need no per-frame scan.
-void SynchroniseCouchesEntitesSecondaires() {
+// Secondary cameras cull strictly to their own layer, so only the rendering session
+// needs a pre-render repair; the primary camera sees layer 0 and syncs all sessions.
+void SynchroniseCouchesEntitesSecondaires(int sessionCible) {
     if (!MondeSecondaireActif() || !apiMondePrete || !apiFabriqueEntitesPrete) return;
-    static int trameDerniereSynchro = -1;
+    static std::array<int, MAX_SESSIONS> trameDerniereSynchro = [] {
+        std::array<int, MAX_SESSIONS> init;
+        init.fill(-1);
+        return init;
+    }();
     const int trame = apiMonde.trame();
-    if (trame == trameDerniereSynchro) return;
-    trameDerniereSynchro = trame;
+    const int debut = EstSessionSecondaire(sessionCible) ? sessionCible : PREMIERE_SESSION_SECONDAIRE;
+    const int fin = EstSessionSecondaire(sessionCible) ? (sessionCible + 1) : MAX_SESSIONS;
+
+    bool aTraiter = false;
+    for (int s = debut; s < fin; ++s) {
+        if (trameDerniereSynchro[s] != trame && mondes[s].cree && fabriquesEntites[s].references) {
+            aTraiter = true;
+            break;
+        }
+    }
+    if (!aTraiter) return;
     GardeSectionPerf mesure(SectionPerf::SynchroEntitesActives);
 
     static std::array<bool, MAX_SESSIONS> correctionJournalisee{};
-    for (int s = 1; s < MAX_SESSIONS; ++s) {
+    for (int s = debut; s < fin; ++s) {
+        if (trameDerniereSynchro[s] == trame) continue;
+        trameDerniereSynchro[s] = trame;
         if (!mondes[s].cree || !fabriquesEntites[s].references) continue;
         void* tableau = vueApi.target(fabriquesEntites[s].references);
         if (!tableau) continue;
@@ -633,18 +650,9 @@ void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* o
             break;
         }
     }
-    static int lastLayerCheck = -1;
-    const int frame = apiMonde.trame();
-    if (lastLayerCheck != frame) {
-        lastLayerCheck = frame;
-        SynchroniseCouchesScenes();
-    } else if (EstSessionSecondaire(s) && mondes[s].couchesASynchroniser) {
-        // Limit mid-frame repairs to the rendering camera's scene during concurrent logins.
-        SynchroniseCouchesScenes(s);
-    }
-    SynchroniseCouchesEntitesSecondaires();
     // Throttle the hidden host separately from covered account windows, which still
-    // need live taskbar and Alt-Tab previews.
+    // need live taskbar and Alt-Tab previews. Check before per-frame layer repairs
+    // so skipped host frames do not walk secondary entity trees.
     static std::uint64_t dernierRenduHoteNeutreMs = 0;
     if (s == 0 && HoteUnityNeutre() && !ValidationMoteurNeutre()) {
         if ((compteurTramesRendu % 60ULL) != 0ULL
@@ -659,6 +667,16 @@ void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* o
             return;
         }
     }
+    static int lastLayerCheck = -1;
+    const int frame = apiMonde.trame();
+    if (lastLayerCheck != frame) {
+        lastLayerCheck = frame;
+        SynchroniseCouchesScenes();
+    } else if (EstSessionSecondaire(s) && mondes[s].couchesASynchroniser) {
+        // Limit mid-frame repairs to the rendering camera's scene during concurrent logins.
+        SynchroniseCouchesScenes(s);
+    }
+    SynchroniseCouchesEntitesSecondaires(s);
     MaintientMasqueCamera(camera, s);
     auto& rendu = rendusSessions[s];
     if (s == 0 && (!rendu.camera || camera != vueApi.target(rendu.camera))) {

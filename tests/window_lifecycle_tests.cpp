@@ -10,6 +10,7 @@
 namespace shared_engine {
 // Test windows must stay off-screen even when the desktop has multiple monitors.
 bool HoteUnityNeutre() { return false; }
+HWND SurfaceHoteUnity() { return nullptr; }
 void ReleaseCompletedPresenters() {}
 void Log(const char*) {}
 } // namespace shared_engine

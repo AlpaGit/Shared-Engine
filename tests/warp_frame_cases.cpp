@@ -1,12 +1,27 @@
 #include "test_check.h"
 #include "presentation/renderers/gdi_presenter.h"
 #include <wrl/client.h>
+#include <thread>
 
 namespace shared_engine {
 HWND MakeWarpWindow();
 
 namespace {
 using Microsoft::WRL::ComPtr;
+
+// Model DXGI waiting for the window thread while it closes another view on
+// the same command queue. The deadline only prevents a deadlocked test run.
+struct WaitingSwapChain {
+    HANDLE entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE resumed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    bool timedOut = false;
+
+    HRESULT Present(UINT, UINT) {
+        CHECK(SetEvent(entered));
+        timedOut = WaitForSingleObject(resumed, 3000) != WAIT_OBJECT_0;
+        return DXGI_STATUS_OCCLUDED;
+    }
+};
 
 void WaitForFence(ID3D12Fence* fence, UINT64 value) {
     HANDLE fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -167,6 +182,13 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     AssigneRessourceSourceD3D12(1, texture.Get());
     texture.Reset();
 
+    // Exercise the synchronous fallback before a presentation worker exists.
+    if (!resizeBeforeDraw) {
+        PresenteImageD3D12(1);
+        CHECK(!d.presentEnCours && !d.enEchec && d.completion.LastSignal() == 1);
+        WaitForFence(d.fence, 1);
+    }
+
     // Read the back buffer before DXGI takes ownership. The worker starts only after the copy.
     d.eventPresent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     d.eventPresentFini = CreateEventW(nullptr, TRUE, TRUE, nullptr);
@@ -212,10 +234,41 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
         CHECK(buffer->GetDesc().Width == 32 && buffer->GetDesc().Height == 48);
     }
     CHECK(SUCCEEDED(d.device->GetDeviceRemovedReason()));
-    FermePresentateurD3D12(1);
+    auto& other = presentateursD3D12[2];
+    ComPtr<ID3D12Fence> gpuGate;
+    CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gpuGate))));
+    other.fileCommandes = d.fileCommandes;
+    other.fileCommandes->AddRef();
+    CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&other.fence))));
+    other.completion.BeginSubmission();
+    other.presentEnCours = true;
+    WaitingSwapChain blocked;
+    CHECK(blocked.entered && blocked.resumed);
+    std::thread worker([&] {
+        ExecutePresentD3D12(other, &blocked, 0, 0);
+        other.presentEnCours = false;
+    });
+    CHECK(WaitForSingleObject(blocked.entered, 5000) == WAIT_OBJECT_0);
+    // Closing the window via WM_CLOSE must release its swap chain before DestroyWindow.
+    SendMessageW(window, WM_CLOSE, 0, 0);
+    // Retire the other view in two stages: first its Present, then its GPU work.
+    FermePresentateurD3D12(2);
+    CHECK(other.releasePending && other.fence && other.fileCommandes);
+    CHECK(SUCCEEDED(other.fileCommandes->Wait(gpuGate.Get(), 1)));
+    CHECK(SetEvent(blocked.resumed));
+    worker.join();
+    CHECK(!blocked.timedOut);
+    CHECK(CloseHandle(blocked.entered) && CloseHandle(blocked.resumed));
+    CHECK(other.completion.LastSignal() == 1);
+    ReleaseCompletedPresenters();
+    CHECK(other.releasePending && other.fence && other.fileCommandes);
+    CHECK(SUCCEEDED(gpuGate->Signal(1)));
+    WaitForFence(other.fence, 1);
+    ReleaseCompletedPresenters();
+    CHECK(!other.releasePending && !other.fence && !other.fileCommandes);
     CHECK(!d.actif && !d.releasePending && !d.threadPresent && !d.swapChain);
     CHECK(!d.ressourceSource.load() && !d.derniereSource && !d.device && !d.fileCommandes);
-    CHECK(DestroyWindow(window));
+    CHECK(!IsWindow(window));
 }
 
 } // namespace shared_engine

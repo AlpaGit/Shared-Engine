@@ -22,19 +22,26 @@ struct StallSamplingPolicy {
     static constexpr std::uint64_t ThresholdMs = 40;
     static constexpr std::uint64_t MaxStallMs = 5000;
     static constexpr std::uint64_t SampleIntervalMs = 35;
+    static constexpr std::uint64_t WindowMs = 10000;
     static constexpr std::uint32_t MaxSamplesPerFrame = 8;
-    static constexpr std::uint32_t MaxTotalSamples = 150;
+    static constexpr std::uint32_t MaxSamplesPerWindow = 20;
+    static constexpr std::uint32_t MaxTotalSamples = 600;
 };
 
 struct StallSamplingState {
     std::uint64_t lastFrameSeq = 0;
     std::uint64_t lastSampleMs = 0;
+    std::uint64_t windowStartMs = 0;
     std::uint32_t samplesInFrame = 0;
+    std::uint32_t samplesInWindow = 0;
     std::uint32_t totalSamples = 0;
 
     bool ShouldSample(std::uint64_t frameSeq, std::uint64_t stallMs, std::uint64_t nowMs) const noexcept {
         if (frameSeq == 0 || totalSamples >= StallSamplingPolicy::MaxTotalSamples) return false;
         if (stallMs < StallSamplingPolicy::ThresholdMs || stallMs > StallSamplingPolicy::MaxStallMs) return false;
+        const bool sameWindow = windowStartMs != 0 && nowMs >= windowStartMs
+            && (nowMs - windowStartMs) < StallSamplingPolicy::WindowMs;
+        if (sameWindow && samplesInWindow >= StallSamplingPolicy::MaxSamplesPerWindow) return false;
         if (frameSeq == lastFrameSeq) {
             if (samplesInFrame >= StallSamplingPolicy::MaxSamplesPerFrame) return false;
             if (lastSampleMs != 0 && nowMs >= lastSampleMs
@@ -46,11 +53,17 @@ struct StallSamplingState {
     }
 
     void RecordSample(std::uint64_t frameSeq, std::uint64_t nowMs) noexcept {
+        if (windowStartMs == 0 || nowMs < windowStartMs
+            || (nowMs - windowStartMs) >= StallSamplingPolicy::WindowMs) {
+            windowStartMs = nowMs;
+            samplesInWindow = 0;
+        }
         if (frameSeq != lastFrameSeq) {
             lastFrameSeq = frameSeq;
             samplesInFrame = 0;
         }
         ++samplesInFrame;
+        ++samplesInWindow;
         ++totalSamples;
         lastSampleMs = nowMs;
     }

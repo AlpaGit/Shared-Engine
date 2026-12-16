@@ -122,36 +122,76 @@ bool IncludesExecutable(const wchar_t* commandLine, const wchar_t* executable) {
 
 LaunchTarget ConnectOrClaim(const wchar_t* executable, std::string_view request, const wchar_t* pipeName,
                             const wchar_t* claimName, HMODULE module, DWORD timeoutMs) noexcept {
-    const ULONGLONG startTick = GetTickCount64();
-    ULONGLONG deadline = startTick + timeoutMs;
-    const ULONGLONG hardCap = startTick + 300000ULL;
-    for (;;) {
-        if (auto pipe = hot_attach::OpenPipe(pipeName, 0)) {
-            return {hot_attach::TryAttach(std::move(pipe), executable, request, module), {}};
+    if (!pipeName || !claimName) return {};
+    try {
+        LaunchTarget target{};
+        std::size_t currentHost = 0;
+        const ULONGLONG startTick = GetTickCount64();
+        ULONGLONG deadline = startTick + timeoutMs;
+        const ULONGLONG hardCap = startTick + 300000ULL;
+
+        const auto selection = SelectHostSlot(
+            MaxSharedHosts,
+            [&](std::size_t hostIndex) -> HostProbeOutcome {
+                if (hostIndex != currentHost) {
+                    currentHost = hostIndex;
+                    deadline = GetTickCount64() + timeoutMs;
+                }
+                const std::wstring indexedPipe = IndexedChannelName(pipeName, hostIndex);
+                if (auto pipe = hot_attach::OpenPipe(indexedPipe.c_str(), 0)) {
+                    auto attached = hot_attach::TryAttach(std::move(pipe), executable, request, module);
+                    if (attached.serverProcess) {
+                        target.attached = std::move(attached);
+                        target.hostIndex = hostIndex;
+                        return HostProbeOutcome::Attached;
+                    }
+                    if (attached.full) {
+                        return HostProbeOutcome::Full;
+                    }
+                    target.attached = std::move(attached);
+                    target.hostIndex = hostIndex;
+                    return HostProbeOutcome::Abort;
+                }
+                const DWORD error = GetLastError();
+                if (error == ERROR_FILE_NOT_FOUND) {
+                    // Owning this object elects the process that will initialize Unity for this host slot.
+                    const std::wstring indexedClaim = IndexedChannelName(claimName, hostIndex);
+                    SetLastError(ERROR_SUCCESS);
+                    HANDLE mutex = CreateMutexExW(nullptr, indexedClaim.c_str(), 0, SYNCHRONIZE);
+                    const DWORD claimError = GetLastError();
+                    if (!mutex) return HostProbeOutcome::Abort;
+                    hot_attach::Handle claim(mutex);
+                    if (claimError != ERROR_ALREADY_EXISTS) {
+                        target.claim = std::move(claim);
+                        target.hostIndex = hostIndex;
+                        return HostProbeOutcome::Claimed;
+                    }
+                    return HostProbeOutcome::Wait;
+                }
+                return error == ERROR_PIPE_BUSY ? HostProbeOutcome::Wait : HostProbeOutcome::Abort;
+            },
+            [&](std::size_t) -> bool {
+                const ULONGLONG now = GetTickCount64();
+                // If the host is running the one-time profile migration after a Dofus update,
+                // keep secondary launches waiting patiently instead of timing out into solo processes.
+                if (HANDLE migrating = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\DofusSharedEngineMigrating")) {
+                    CloseHandle(migrating);
+                    if (now < hardCap) {
+                        deadline = now + timeoutMs;
+                    }
+                }
+                if (now >= deadline || now >= hardCap) return false;
+                Sleep(50);
+                return true;
+            });
+
+        if (selection.outcome == HostProbeOutcome::Attached || selection.outcome == HostProbeOutcome::Claimed
+            || target.attached.unconfirmed) {
+            return target;
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND) {
-            // Owning this object elects the process that will initialize Unity.
-            SetLastError(ERROR_SUCCESS);
-            HANDLE mutex = CreateMutexExW(nullptr, claimName, 0, SYNCHRONIZE);
-            const DWORD claimError = GetLastError();
-            if (!mutex) return {};
-            hot_attach::Handle claim(mutex);
-            if (claimError != ERROR_ALREADY_EXISTS) return {{}, std::move(claim)};
-        } else if (error != ERROR_PIPE_BUSY) {
-            return {};
-        }
-        const ULONGLONG now = GetTickCount64();
-        // If the host is running the one-time profile migration after a Dofus update,
-        // keep secondary launches waiting patiently instead of timing out into solo processes.
-        if (HANDLE migrating = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\DofusSharedEngineMigrating")) {
-            CloseHandle(migrating);
-            if (now < hardCap) {
-                deadline = now + timeoutMs;
-            }
-        }
-        if (now >= deadline || now >= hardCap) return {};
-        Sleep(50);
+        return {};
+    } catch (...) {
+        return {};
     }
 }
 
