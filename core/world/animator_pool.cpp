@@ -763,7 +763,7 @@ void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
         const float lastFrameTime = ReadFieldRaw<float>(anim, apiPacingAnimator.offAnimLastFrameTime);
         const float frameDuration = 1.0f / static_cast<float>(frameRate);
         const float elapsed = now - lastFrameTime;
-        if (!(elapsed >= frameDuration * 0.85f) || !std::isfinite(elapsed)) continue;
+        if (!(elapsed >= frameDuration) || !std::isfinite(elapsed)) continue;
 
         void* currentAnim = ReadFieldRaw<void*>(anim, apiPacingAnimator.offAnimCurrent);
         if (!currentAnim) continue;

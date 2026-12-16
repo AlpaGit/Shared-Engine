@@ -1,9 +1,41 @@
 #include "world/animator_pool.h"
+#include "presentation/frame_presentation.h"
 #include "sessions/layer_state.h"
 #include "test_check.h"
 #include <cmath>
 #include <iterator>
 #include <limits>
+
+namespace {
+void CheckBackgroundLoop(int engineHz, int animationHz) {
+    using namespace shared_engine;
+    std::array<ViewPresentation, 8> views{};
+    views[0] = ViewPresentation::Foreground;
+    views[1] = ViewPresentation::VisibleBackground;
+    Animator2DPacingInput anim{};
+    anim.initialized = anim.active = anim.looping = true;
+    anim.frameCount = 40;
+    anim.frameRate = animationHz;
+    const float duration = 1.0f / animationHz;
+    int steps = 0;
+    for (int tick = 1; tick <= engineHz * 10; ++tick) {
+        const auto plan = SchedulePresentation(tick, views, false);
+        anim.sessionRendered = plan.render.test(1) && plan.visible.test(1);
+        anim.now = static_cast<float>(tick) / engineHz;
+        const auto decision = ComputeAnimator2DPacing(anim);
+        if (decision.action != Animator2DPacingAction::None) anim.lastFrameTime = decision.adjustedLastFrameTime;
+        const int delta = static_cast<int>((anim.now - anim.lastFrameTime) / duration);
+        CHECK(delta == 0 || (anim.sessionRendered && delta == 1));
+        if (delta) {
+            ++steps;
+            anim.lastFrameTime = anim.now;
+        }
+    }
+    // At most one background presentation period of delay per step.
+    CHECK(steps >= (engineHz * 10) / ((engineHz + animationHz - 1) / animationHz + 3));
+    CHECK(steps <= animationHz * 10);
+}
+} // namespace
 
 int main() {
     using namespace shared_engine;
@@ -139,4 +171,8 @@ int main() {
     const auto highHeld = ComputeAnimator2DPacing(highUptime);
     CHECK(highHeld.action == Animator2DPacingAction::HoldUnrendered);
     CHECK(static_cast<int>((highUptime.now - highHeld.adjustedLastFrameTime) / (1.0f / 60.0f)) <= 0);
+    for (int hz : {60, 120, 144, 240}) {
+        CheckBackgroundLoop(hz, 12);
+        CheckBackgroundLoop(hz, 25);
+    }
 }

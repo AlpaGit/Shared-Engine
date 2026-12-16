@@ -54,17 +54,21 @@ void PerfEnregistreSkipD3D12(bool) {}
 void PerfEnregistreRenderThreadD3D12(std::uint64_t, std::uint64_t) {}
 } // namespace shared_engine
 
-int main() {
+static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     using Microsoft::WRL::ComPtr;
     using namespace shared_engine;
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_0;
-    CHECK(SUCCEEDED(D3D11CreateDevice(
+    const HRESULT created = D3D11CreateDevice(
         nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
         &featureLevel, 1, D3D11_SDK_VERSION,
-        &device, nullptr, &context)));
+        &device, nullptr, &context);
+    if (featureLevel == D3D_FEATURE_LEVEL_11_1 && created == DXGI_ERROR_UNSUPPORTED) {
+        std::cout << "WARP feature level 11.1 unavailable\n";
+        return;
+    }
+    CHECK(SUCCEEDED(created));
 
     // Create a 64x64 RenderTexture matching Unity's bottom-up sRGB layout:
     // top of memory (y < 32) = red (bottom of screen), bottom of memory (y >= 32) = green (top of screen).
@@ -107,9 +111,26 @@ int main() {
     CHECK(EstPresentateurD3D11Actif(1));
     CHECK(!logs.empty() && logs.back().find("view=presenter_ready session=B backend=d3d11") == 0);
 
-    // Bind Unity's RenderTexture as RTV + a viewport to verify ScopedD3D11ContextState restores everything.
+    // Render targets and pixel shader UAVs share the same output slots.
+    D3D11_TEXTURE2D_DESC outputDesc = texDesc;
+    outputDesc.Format = DXGI_FORMAT_R32_UINT;
+    outputDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> output;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&outputDesc, nullptr, &output)));
+    ComPtr<ID3D11UnorderedAccessView> outputView;
+    CHECK(SUCCEEDED(device->CreateUnorderedAccessView(output.Get(), nullptr, &outputView)));
+    ID3D11UnorderedAccessView* unityUav = outputView.Get();
+    auto checkUav = [&](UINT slot) {
+        ComPtr<ID3D11UnorderedAccessView> restored;
+        context->OMGetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, slot, 1, &restored);
+        CHECK(restored.Get() == unityUav);
+    };
     ID3D11RenderTargetView* unityRtv = sourceRtv.Get();
-    context->OMSetRenderTargets(1, &unityRtv, nullptr);
+    const UINT slot = featureLevel == D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT - 1 : 1;
+    ID3D11UnorderedAccessView* bindings[D3D11_1_UAV_SLOT_COUNT]{};
+    bindings[slot - 1] = unityUav;
+    context->OMSetRenderTargetsAndUnorderedAccessViews(1, &unityRtv, nullptr, 1, slot, bindings, nullptr);
+    checkUav(slot);
     D3D11_VIEWPORT unityVp{3.0f, 5.0f, 32.0f, 24.0f, 0.0f, 1.0f};
     context->RSSetViewports(1, &unityVp);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
@@ -122,6 +143,7 @@ int main() {
     ComPtr<ID3D11RenderTargetView> restoredRtv;
     context->OMGetRenderTargets(1, &restoredRtv, nullptr);
     CHECK(restoredRtv.Get() == sourceRtv.Get());
+    checkUav(slot);
     UINT vpCount = 1;
     D3D11_VIEWPORT restoredVp{};
     context->RSGetViewports(&vpCount, &restoredVp);
@@ -137,10 +159,14 @@ int main() {
     ComPtr<ID3D11Texture2D> typelessTex;
     CHECK(SUCCEEDED(device->CreateTexture2D(&typelessDesc, &initData, &typelessTex)));
     currentNativePtr = typelessTex.Get();
+    // Resize also clears the output merger. Exercise a UAV-only pass at slot zero.
+    context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 1, &unityUav, nullptr);
+    checkUav(0);
     RedimensionnePresentateurD3D11(1, 128, 64);
     CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
     const auto status2 = EtatPresentationD3D11(1);
     CHECK(status2.active && !status2.failed && status2.imagesPresented == 2);
+    checkUav(0);
 
     FermePresentateurD3D11(1);
     CHECK(!EstPresentateurD3D11Actif(1));
@@ -153,5 +179,12 @@ int main() {
     CHECK(failure && std::strcmp(failure, "d3d11_device_incompatible") == 0);
 
     DestroyWindow(hwnd);
+    currentNativePtr = nullptr;
+    std::cout << "Verified UAV slots 0 and " << slot << '\n';
+}
+
+int main() {
+    CheckPresentation(D3D_FEATURE_LEVEL_11_0);
+    CheckPresentation(D3D_FEATURE_LEVEL_11_1);
     return 0;
 }

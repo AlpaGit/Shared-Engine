@@ -289,6 +289,9 @@ void LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d) {
 struct ScopedD3D11ContextState {
     ID3D11DeviceContext* ctx = nullptr;
     ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
+    UINT rtvCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+    UINT uavEnd = 0;
     ID3D11DepthStencilView* dsv = nullptr;
     UINT numViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
@@ -310,9 +313,20 @@ struct ScopedD3D11ContextState {
     ID3D11ShaderResourceView* psSrv = nullptr;
     ID3D11SamplerState* psSampler = nullptr;
 
-    explicit ScopedD3D11ContextState(ID3D11DeviceContext* context) : ctx(context) {
+    ScopedD3D11ContextState(ID3D11DeviceContext* context, D3D_FEATURE_LEVEL level) : ctx(context) {
         if (!ctx) return;
         ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+        // OMSetRenderTargets also unbinds pixel shader UAVs. The two arrays share
+        // output slots, so preserve gaps and start UAVs after the last live RTV.
+        while (rtvCount && !rtvs[rtvCount - 1]) --rtvCount;
+        if (level >= D3D_FEATURE_LEVEL_11_0) {
+            uavEnd = level >= D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT;
+            if (uavEnd > rtvCount) {
+                ctx->OMGetRenderTargetsAndUnorderedAccessViews(
+                    0, nullptr, nullptr, rtvCount, uavEnd - rtvCount, uavs + rtvCount);
+                while (uavEnd > rtvCount && !uavs[uavEnd - 1]) --uavEnd;
+            }
+        }
         ctx->RSGetViewports(&numViewports, viewports);
         ctx->RSGetScissorRects(&numScissors, scissors);
         ctx->RSGetState(&rs);
@@ -339,7 +353,15 @@ struct ScopedD3D11ContextState {
         // Unbind our source SRV first so restoring Unity's RTV cannot trigger a D3D11 hazard.
         ID3D11ShaderResourceView* nullSrv = nullptr;
         ctx->PSSetShaderResources(0, 1, &nullSrv);
-        ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+        if (uavEnd > rtvCount) {
+            // Preserve append/consume counters across the blit.
+            std::array<UINT, D3D11_1_UAV_SLOT_COUNT> counts;
+            counts.fill(UINT(-1));
+            ctx->OMSetRenderTargetsAndUnorderedAccessViews(
+                rtvCount, rtvs, dsv, rtvCount, uavEnd - rtvCount, uavs + rtvCount, counts.data());
+        } else {
+            ctx->OMSetRenderTargets(rtvCount, rtvs, dsv);
+        }
         ctx->PSSetShaderResources(0, 1, &psSrv);
         ctx->PSSetSamplers(0, 1, &psSampler);
         ctx->RSSetViewports(numViewports, viewports);
@@ -356,6 +378,7 @@ struct ScopedD3D11ContextState {
         ctx->DSSetShader(ds, nullptr, 0);
 
         for (auto*& rtv : rtvs) RelacheCom(rtv);
+        for (UINT i = rtvCount; i < uavEnd; ++i) RelacheCom(uavs[i]);
         RelacheCom(dsv);
         RelacheCom(rs);
         RelacheCom(blend);
@@ -415,7 +438,7 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
     }
 
     {
-        ScopedD3D11ContextState saved(d.context);
+        ScopedD3D11ContextState saved(d.context, d.device->GetFeatureLevel());
 
         if (cibleW != d.largeurSwap || cibleH != d.hauteurSwap) {
             d.context->OMSetRenderTargets(0, nullptr, nullptr);

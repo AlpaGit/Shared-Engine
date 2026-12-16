@@ -99,16 +99,15 @@ inline Animator2DPacingDecision ComputeAnimator2DPacing(const Animator2DPacingIn
     const float elapsed = in.now - in.lastFrameTime;
     if (!(elapsed > 0.0f) || !std::isfinite(elapsed)) return {};
 
-    constexpr float HoldFraction = 0.85f;
     constexpr float SingleStepFraction = 1.10f;
 
     if (!in.sessionRendered) {
-        const float holdOffset = frameDuration * HoldFraction;
-        if (elapsed < holdOffset) return {};
-        float target = in.now - holdOffset;
-        if (static_cast<int>((in.now - target) / frameDuration) > 0) {
-            target = in.now;
-        }
+        // Keep elapsed time until a step is actually due. A fixed fractional gap
+        // can exceed the engine tick and indefinitely starve a background loop.
+        if (elapsed < frameDuration) return {};
+        float target = in.now - std::nextafter(frameDuration, 0.0f);
+        // At long uptimes the timestamp itself can round back onto the step.
+        if (in.now - target >= frameDuration) target = std::nextafter(target, in.now);
         return {Animator2DPacingAction::HoldUnrendered, target};
     }
 
