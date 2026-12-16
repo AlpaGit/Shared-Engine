@@ -28,9 +28,10 @@ void RecordPresentedFrames(int slot, bool foreground, std::uint64_t count) {
     }
 }
 
-void MaintientCadencePremierPlan(int focus) {
+void MaintientCadencePremierPlan(int focus, bool allowUnfocusedCap, bool hasVisibleView) {
     static FrameRatePolicy policy;
     static bool journaliseCadenceLeveeUnity = false;
+    static int cadenceArrierePlanCible = 0;
     const ULONGLONG maintenantMs = GetTickCount64();
     SynchroniseAudioFocus(focus, maintenantMs);
     // Concurrent sessions can exceed DOTween's default capacity of 200 during loading.
@@ -76,13 +77,24 @@ void MaintientCadencePremierPlan(int focus) {
         }
     }
     const int cadenceActuelle = vueApi.cadenceCible(nullptr);
-    policy.Observe(cadenceActuelle);
-    if (focus == 0 && FrameRatePolicy::CanLearn(cadenceActuelle)) {
-        cadenceActiveUnity = cadenceActuelle;
-        cadenceActiveUnityConnue = true;
+    if (cadenceArrierePlanCible == 0) {
+        policy.Observe(cadenceActuelle);
+    }
+    if (focus == 0) {
+        if (cadenceArrierePlanCible != 0) {
+            const int cible = cadenceActiveUnityConnue ? cadenceActiveUnity : policy.Initial().value_or(-1);
+            cadenceArrierePlanCible = 0;
+            if (cible != 0 && cible != cadenceActuelle) {
+                vueApi.fixeCadenceCible(cible, nullptr);
+            }
+        } else if (FrameRatePolicy::CanLearn(cadenceActuelle)) {
+            cadenceActiveUnity = cadenceActuelle;
+            cadenceActiveUnityConnue = true;
+        }
     } else if (EstSessionSecondaire(focus)) {
         auto& v = vues[focus];
-        const bool switched = focus != dernierFocusCadence;
+        const bool switched = focus != dernierFocusCadence || cadenceArrierePlanCible != 0;
+        cadenceArrierePlanCible = 0;
         const auto decision = policy.Select(cadenceActuelle, switched,
             v.cadenceActiveConnue ? std::optional<int>{v.cadenceActive} : std::nullopt,
             cadenceActiveUnityConnue ? std::optional<int>{cadenceActiveUnity} : std::nullopt);
@@ -98,6 +110,15 @@ void MaintientCadencePremierPlan(int focus) {
                 journaliseCadenceLeveeUnity = true;
                 LogVerbose("view=background_fps_cap_lifted");
             }
+        }
+    } else if (allowUnfocusedCap) {
+        const auto activePreference = cadenceActiveUnityConnue
+            ? std::optional<int>{cadenceActiveUnity} : policy.Initial();
+        const auto bg = SelectUnfocusedFrameRate(
+            cadenceActuelle, hasVisibleView, cadenceArrierePlanCible, activePreference);
+        if (bg.apply) {
+            vueApi.fixeCadenceCible(bg.target, nullptr);
+            cadenceArrierePlanCible = bg.target;
         }
     }
     dernierFocusCadence = focus;

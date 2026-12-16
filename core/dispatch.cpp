@@ -1340,7 +1340,8 @@ void Tick(void* compositor) {
             DraineRafraichissementsCarteUi();
             const auto viewFrame = PrepareViewFrame(compteurTramesRendu);
             if (viewFrame.hasViews) {
-                MaintientCadencePremierPlan(viewFrame.focusedSession);
+                MaintientCadencePremierPlan(
+                    viewFrame.focusedSession, viewFrame.hasFirstFrame, viewFrame.presentation.visibleCount > 0);
                 std::uint32_t masqueSessionsAnimees = 0;
                 for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
                     const std::size_t idx = static_cast<std::size_t>(s - PREMIERE_SESSION_SECONDAIRE);
