@@ -124,7 +124,7 @@ if(WIN32 AND MSVC)
     add_shared_test(window_visibility window_visibility_tests.cpp ../core/presentation/window_visibility.cpp
         ../core/presentation/window_reveal.cpp)
     target_compile_definitions(window_visibility PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
-    target_link_libraries(window_visibility PRIVATE user32)
+    target_link_libraries(window_visibility PRIVATE user32 gdi32 dwmapi)
     add_shared_test(window_lifecycle window_lifecycle_tests.cpp ../core/presentation/window_reveal.cpp
         ../core/presentation/window_visibility.cpp
         ../core/presentation/renderers/gdi_presenter.cpp)
