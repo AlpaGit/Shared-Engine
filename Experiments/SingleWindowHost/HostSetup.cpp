@@ -131,7 +131,16 @@ bool SingleWindowLiveHost::InitializeHost(
     }
 #endif
 
-    LogLine(IsNeutral() ? "host=init_begin mode=neutral" : "host=init_begin mode=attached");
+    LogLine(std::string(IsNeutral() ? "host=init_begin mode=neutral" : "host=init_begin mode=attached") +
+            " shard=" + std::to_string(shard_index_) +
+            " multi_session=" + (feature_config_.enable_multi_session ? "1" : "0") +
+            " max_accounts=" + std::to_string(EffectiveMaxAccountsPerHost()) +
+            " max_shards=" + std::to_string(feature_config_.max_host_shards) +
+            " tuning=" + (feature_config_.enable_runtime_tuning ? "1" : "0") +
+            " anim_pacing=" + (feature_config_.enable_animator2d_pacing ? "1" : "0") +
+            " ui_mem=" + (feature_config_.enable_ui_memory_cleanup ? "1" : "0") +
+            " lazy_ui=" + (feature_config_.enable_lazy_background_ui ? "1" : "0") +
+            " shared_map_env=" + (feature_config_.enable_shared_map_environment ? "1" : "0"));
 
     const auto loaded = profile_loader_.LoadInstalledClientOnce(
         MakeInstalledProfileRequest(client_root_, profiles_root_));
@@ -188,9 +197,23 @@ bool SingleWindowLiveHost::InitializeHost(
         return false;
     }
 
-    if (IsNeutral() && owns_pipe_listener_ && !neutral_queue_.StartListening(ResolveDefaultPipeName().c_str())) {
-        LogLine("host=neutral_listener_unavailable");
-        return false;
+    if (IsNeutral() && owns_pipe_listener_) {
+        const std::wstring shard_pipe =
+            ResolveShardPipeName(ResolveDefaultPipeName(), shard_index_);
+        if (!neutral_queue_.StartListening(shard_pipe.c_str())) {
+            LogLine("host=neutral_listener_unavailable");
+            return false;
+        }
+    }
+    RefreshOccupiedAccountSlots();
+    if (pipe_server_ != nullptr) {
+        pipe_server_->SetCapacityCheck([this](std::size_t pending_pipe_count) {
+            const std::size_t used =
+                occupied_account_slots_.load(std::memory_order_acquire) +
+                PendingExternalLaunchCount() +
+                pending_pipe_count;
+            return used < EffectiveMaxAccountsPerHost();
+        });
     }
     {
         std::lock_guard<std::mutex> lock(external_launches_mutex_);
@@ -203,6 +226,9 @@ bool SingleWindowLiveHost::InitializeHost(
     if (!lifecycle_backend_->InstallHooks()) {
         active_.store(false, std::memory_order_release);
         SealLaunchAdmissions(false);
+        if (pipe_server_ != nullptr) {
+            pipe_server_->SetCapacityCheck({});
+        }
         if (IsNeutral() && owns_pipe_listener_) neutral_queue_.Stop();
         LogLine("host=detour_install_failed");
         session_backend_.reset();

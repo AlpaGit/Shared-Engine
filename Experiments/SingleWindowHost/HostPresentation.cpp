@@ -101,7 +101,9 @@ void SingleWindowLiveHost::RunPeriodicMaintenance(std::uint64_t now_ns, std::siz
         return;
     }
 
-    perf_.runtime_tuning.Maintain(now_ns);
+    if (feature_config_.enable_runtime_tuning) {
+        perf_.runtime_tuning.Maintain(now_ns);
+    }
 
     auto collect_active_ui_and_scenes = [&](std::vector<std::uintptr_t>& docs,
                                             std::vector<std::int32_t>& scenes) {
@@ -126,12 +128,22 @@ void SingleWindowLiveHost::RunPeriodicMaintenance(std::uint64_t now_ns, std::siz
         if (secondary_bootstrap_ && secondary_bootstrap_->DeferredAnimatedAssetCount() > 0u) {
             (void)secondary_bootstrap_->PurgeIdleDeferredAnimatedAssets();
         }
-        if (live_accounts > 0u && perf_.ui_memory_cleanup.Stats().sprite_cache_ready) {
+        if (feature_config_.enable_ui_memory_cleanup &&
+            live_accounts > 0u && perf_.ui_memory_cleanup.Stats().sprite_cache_ready) {
             std::vector<std::uintptr_t> docs;
             std::vector<std::int32_t> scenes;
             collect_active_ui_and_scenes(docs, scenes);
             (void)perf_.ui_memory_cleanup.SweepSpriteCacheIfDue(now_ms, docs, scenes, live_accounts, false);
         }
+    }
+
+    if (!feature_config_.enable_runtime_tuning) {
+        if (now_ns >= perf_.last_heartbeat_ts_ns &&
+            (now_ns - perf_.last_heartbeat_ts_ns) >= kPerfHeartbeatIntervalNs) {
+            perf_.last_heartbeat_ts_ns = now_ns;
+            EmitPerfHeartbeat(now_ns, live_accounts);
+        }
+        return;
     }
 
     bool busy_loading = false;
@@ -150,7 +162,8 @@ void SingleWindowLiveHost::RunPeriodicMaintenance(std::uint64_t now_ns, std::siz
             if (secondary_bootstrap_ && secondary_bootstrap_->DeferredAnimatedAssetCount() > 0u) {
                 (void)secondary_bootstrap_->PurgeIdleDeferredAnimatedAssets();
             }
-            if (perf_.ui_memory_cleanup.Stats().sprite_cache_ready) {
+            if (feature_config_.enable_ui_memory_cleanup &&
+                perf_.ui_memory_cleanup.Stats().sprite_cache_ready) {
                 std::vector<std::uintptr_t> docs;
                 std::vector<std::int32_t> scenes;
                 collect_active_ui_and_scenes(docs, scenes);
@@ -769,7 +782,7 @@ void SingleWindowLiveHost::UpdatePresentation(const core::diagnostics::FrameObse
         secondary_bootstrap_->DrainDeferredSkins();
         secondary_bootstrap_->FlushPendingEntityPopulations();
     }
-    if (live_accounts > 0u) {
+    if (feature_config_.enable_animator2d_pacing && live_accounts > 0u) {
         std::uint32_t rendered_slots_mask = IsNeutral() ? 1u : 0u;
         const std::size_t vis_slot = secondary_bootstrap_ ? secondary_bootstrap_->VisibleSlot() : 0u;
         if (vis_slot < 32u) {

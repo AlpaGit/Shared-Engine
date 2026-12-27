@@ -183,7 +183,14 @@ bool VerifyPeerPid(ULONG pid, bool verify_same_executable, HANDLE* out_process =
     return true;
 }
 
-bool TryRelayToExistingPipe(
+enum class RelayOutcome {
+    NotFound = 0,
+    Relayed = 1,
+    HostFull = 2,
+    Failed = 3,
+};
+
+RelayOutcome TryRelayToExistingPipe(
     const wchar_t* pipe_name,
     const adapters::sessions::dofus::ZaapLaunchParams& launch_params,
     bool verify_same_executable,
@@ -198,7 +205,7 @@ bool TryRelayToExistingPipe(
         }
     }
     if (raw == INVALID_HANDLE_VALUE) {
-        return false;
+        return RelayOutcome::NotFound;
     }
     ScopedHandle pipe{raw};
     // Once connected, an ambiguous acknowledgement must never replay the launch.
@@ -206,17 +213,17 @@ bool TryRelayToExistingPipe(
 
     ULONG server_pid = 0;
     if (!GetNamedPipeServerProcessId(pipe.h, &server_pid)) {
-        return false;
+        return RelayOutcome::Failed;
     }
     HANDLE host_proc = nullptr;
     if (!VerifyPeerPid(server_pid, verify_same_executable, &host_proc)) {
-        return false;
+        return RelayOutcome::Failed;
     }
 
     std::string payload = launch_params.FormatPayload();
     if (payload.empty()) {
         CloseHandle(host_proc);
-        return false;
+        return RelayOutcome::Failed;
     }
     DWORD written = 0;
     const BOOL write_ok = WriteFile(
@@ -224,16 +231,23 @@ bool TryRelayToExistingPipe(
     SecureZeroMemory(payload.data(), payload.size());
     if (!write_ok || written != payload.size()) {
         CloseHandle(host_proc);
-        return false;
+        return RelayOutcome::Failed;
     }
     FlushFileBuffers(pipe.h);
 
     char reply[64]{};
     DWORD read = 0;
     const BOOL read_ok = ReadFile(pipe.h, reply, sizeof(reply) - 1u, &read, nullptr);
+    if (read_ok && read == 5u && std::memcmp(reply, "FULL\n", 5) == 0) {
+        CloseHandle(host_proc);
+        // Host explicitly refused admission before enqueuing; safe to try the next shard.
+        out_res.role = HostElectionRole::FallbackVanilla;
+        out_res.detail = "Single-window host shard is at configured account capacity.";
+        return RelayOutcome::HostFull;
+    }
     if (!read_ok || read != 3u || std::memcmp(reply, "OK\n", 3) != 0) {
         CloseHandle(host_proc);
-        return false;
+        return RelayOutcome::Failed;
     }
 
     out_res.role = HostElectionRole::RelayedToHost;
@@ -242,7 +256,7 @@ bool TryRelayToExistingPipe(
     out_res.connection = LaunchConnection(pipe.h, CloseHandle);
     pipe.h = nullptr;
     out_res.detail = "Relayed secondary Zaap credentials to active single-window host.";
-    return true;
+    return RelayOutcome::Relayed;
 }
 #endif
 
@@ -277,6 +291,16 @@ std::wstring ResolveDefaultPipeName() {
 #else
     return std::wstring(kDefaultPipeName);
 #endif
+}
+
+std::wstring ResolveShardPipeName(const std::wstring& base_pipe_name, std::size_t shard_index) {
+    if (shard_index == 0u) return base_pipe_name;
+    return base_pipe_name + L"_shard" + std::to_wstring(shard_index);
+}
+
+std::wstring ResolveShardMutexName(const std::wstring& base_mutex_name, std::size_t shard_index) {
+    if (shard_index == 0u) return base_mutex_name;
+    return base_mutex_name + L"_shard" + std::to_wstring(shard_index);
 }
 
 std::optional<adapters::sessions::dofus::ZaapLaunchParams> ReadZaapParamsFromEnvironment() {
@@ -385,8 +409,11 @@ HostElectionResult SingleWindowPipeServer::ElectOrRelay(
         }
     } unlock{mutex.h};
 
-    if (TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res) ||
-        res.role == HostElectionRole::LaunchFailed) {
+    const auto initial_relay = TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res);
+    if (initial_relay == RelayOutcome::Relayed || initial_relay == RelayOutcome::Failed) {
+        return res;
+    }
+    if (initial_relay == RelayOutcome::HostFull) {
         return res;
     }
 
@@ -396,8 +423,9 @@ HostElectionResult SingleWindowPipeServer::ElectOrRelay(
         if (child.h) {
             const auto deadline = GetTickCount64() + 20000ULL;
             while (GetTickCount64() < deadline) {
-                if (TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res) ||
-                    res.role == HostElectionRole::LaunchFailed) return res;
+                const auto r = TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res);
+                if (r == RelayOutcome::Relayed || r == RelayOutcome::Failed) return res;
+                if (r == RelayOutcome::HostFull) return res;
                 if (WaitForSingleObject(child.h, 25u) != WAIT_TIMEOUT) break;
             }
         }
@@ -423,8 +451,9 @@ HostElectionResult SingleWindowPipeServer::ElectOrRelay(
         }
         // Race fallback: another instance created the pipe moments ago, or a dying
         // sealed host is still closing its pipe handle.
-        if (TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res) ||
-            res.role == HostElectionRole::LaunchFailed) {
+        const auto race_relay = TryRelayToExistingPipe(pipe_name, launch_params, verify_same_executable, res);
+        if (race_relay == RelayOutcome::Relayed || race_relay == RelayOutcome::Failed ||
+            race_relay == RelayOutcome::HostFull) {
             return res;
         }
         if (GetTickCount64() >= retry_deadline) {
@@ -461,6 +490,139 @@ HostElectionResult SingleWindowPipeServer::ElectOrRelay(
     res.detail = "Named pipe server is supported only on Windows.";
     return res;
 #endif
+}
+
+HostElectionResult SingleWindowPipeServer::ElectOrRelaySharded(
+    const std::wstring& base_pipe_name,
+    const std::wstring& base_mutex_name,
+    std::size_t max_shards,
+    const adapters::sessions::dofus::ZaapLaunchParams& launch_params,
+    bool verify_same_executable,
+    bool stage_initial_launch,
+    const std::function<bool()>& before_claim,
+    const DedicatedShardStarter& start_dedicated_shard) {
+    HostElectionResult res{};
+#ifdef _WIN32
+    if (base_pipe_name.empty() || base_mutex_name.empty() || max_shards == 0u || !launch_params.IsValid()) {
+        res.detail = "Invalid sharded pipe election parameters.";
+        return res;
+    }
+    const std::size_t clamped_shards = max_shards > 8u ? 8u : max_shards;
+    for (std::size_t shard = 0u; shard < clamped_shards; ++shard) {
+        const std::wstring shard_pipe = ResolveShardPipeName(base_pipe_name, shard);
+        const std::wstring shard_mutex = ResolveShardMutexName(base_mutex_name, shard);
+
+        HANDLE raw_mutex = CreateMutexW(nullptr, FALSE, shard_mutex.c_str());
+        if (raw_mutex == nullptr) {
+            if (start_dedicated_shard) res.role = HostElectionRole::LaunchFailed;
+            res.detail = "Failed to create shard election mutex.";
+            return res;
+        }
+        ScopedHandle mutex{raw_mutex};
+        const DWORD wait_rc = WaitForSingleObject(mutex.h, start_dedicated_shard ? 30000 : 10000);
+        if (wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_ABANDONED) {
+            if (start_dedicated_shard) res.role = HostElectionRole::LaunchFailed;
+            res.detail = "Timed out waiting on shard election mutex.";
+            return res;
+        }
+        struct MutexUnlock {
+            HANDLE h = nullptr;
+            ~MutexUnlock() { if (h != nullptr) ReleaseMutex(h); }
+        } unlock{mutex.h};
+
+        HostElectionResult attempt{};
+        attempt.shard_index = shard;
+        const auto relay = TryRelayToExistingPipe(
+            shard_pipe.c_str(), launch_params, verify_same_executable, attempt);
+        if (relay == RelayOutcome::Relayed || relay == RelayOutcome::Failed) {
+            attempt.shard_index = shard;
+            return attempt;
+        }
+        if (relay == RelayOutcome::HostFull) {
+            res = std::move(attempt);
+            continue;
+        }
+
+        if (start_dedicated_shard) {
+            if (before_claim && !before_claim()) return attempt;
+            ScopedHandle child{start_dedicated_shard(shard)};
+            if (child.h) {
+                const auto deadline = GetTickCount64() + 20000ULL;
+                while (GetTickCount64() < deadline) {
+                    const auto r = TryRelayToExistingPipe(
+                        shard_pipe.c_str(), launch_params, verify_same_executable, attempt);
+                    if (r == RelayOutcome::Relayed || r == RelayOutcome::Failed) {
+                        attempt.shard_index = shard;
+                        return attempt;
+                    }
+                    if (r == RelayOutcome::HostFull) {
+                        res = std::move(attempt);
+                        break;
+                    }
+                    if (WaitForSingleObject(child.h, 25u) != WAIT_TIMEOUT) break;
+                }
+                if (res.detail.find("capacity") != std::string::npos) {
+                    continue;
+                }
+            }
+            attempt.role = HostElectionRole::LaunchFailed;
+            attempt.detail = "Dedicated Unity host shard did not accept the first launch.";
+            return attempt;
+        }
+
+        // Direct in-process host claim (primarily used by tests and non-dedicated mode).
+        if (before_claim && !before_claim()) {
+            attempt.detail = "Host pre-claim check declined neutral startup.";
+            return attempt;
+        }
+        HANDLE first_pipe = CreateAuthenticatedPipeInstance(shard_pipe.c_str(), true);
+        if (first_pipe == INVALID_HANDLE_VALUE) {
+            const auto r = TryRelayToExistingPipe(
+                shard_pipe.c_str(), launch_params, verify_same_executable, attempt);
+            if (r == RelayOutcome::Relayed || r == RelayOutcome::Failed) {
+                attempt.shard_index = shard;
+                return attempt;
+            }
+            if (r == RelayOutcome::HostFull) {
+                res = std::move(attempt);
+                continue;
+            }
+            attempt.detail = "Could neither connect to nor create shard attach pipe.";
+            return attempt;
+        }
+        std::optional<adapters::sessions::dofus::ZaapLaunchParams> initial{};
+        if (stage_initial_launch) initial = launch_params;
+        if (!StartWithFirstInstance(shard_pipe.c_str(), first_pipe, verify_same_executable, std::move(initial))) {
+            CloseHandle(first_pipe);
+            attempt.detail = "Failed to start shard pipe server thread.";
+            return attempt;
+        }
+        attempt.role = HostElectionRole::ClaimedAsHost;
+        attempt.host_pid = GetCurrentProcessId();
+        attempt.shard_index = shard;
+        attempt.detail = "Claimed single-window Unity host shard role.";
+        return attempt;
+    }
+    res.role = HostElectionRole::FallbackVanilla;
+    res.detail = "All configured host shards are at capacity; falling back to vanilla launch.";
+    return res;
+#else
+    (void)base_pipe_name;
+    (void)base_mutex_name;
+    (void)max_shards;
+    (void)launch_params;
+    (void)verify_same_executable;
+    (void)stage_initial_launch;
+    (void)before_claim;
+    (void)start_dedicated_shard;
+    res.detail = "Named pipe server is supported only on Windows.";
+    return res;
+#endif
+}
+
+void SingleWindowPipeServer::SetCapacityCheck(CapacityCheck check) {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    capacity_check_ = std::move(check);
 }
 
 bool SingleWindowPipeServer::StartListening(const wchar_t* pipe_name, bool verify_same_executable) {
@@ -625,6 +787,7 @@ void SingleWindowPipeServer::ServerLoop() {
         if (connected) {
             ULONG client_pid = 0;
             bool accepted = false;
+            bool refused_full = false;
             LaunchConnection connection;
             if (GetNamedPipeClientProcessId(current_pipe, &client_pid) &&
                 VerifyPeerPid(client_pid, verify_same_executable_)) {
@@ -651,13 +814,17 @@ void SingleWindowPipeServer::ServerLoop() {
                     if (parsed.has_value()) {
                         {
                             std::lock_guard<std::mutex> lock(queue_mutex_);
-                            if (!sealed_ && pending_.size() < 8u) {
+                            const bool has_capacity = !sealed_ && pending_.size() < 8u &&
+                                (!capacity_check_ || capacity_check_(pending_.size()));
+                            if (has_capacity) {
                                 // Keep one reference through the acknowledgement even if
                                 // admission fails on the main thread immediately after enqueue.
                                 connection = LaunchConnection(current_pipe, CloseHandle);
                                 pending_.push_back({std::move(*parsed), connection});
                                 queue_changed_.notify_one();
                                 accepted = true;
+                            } else {
+                                refused_full = true;
                             }
                         }
                     }
@@ -666,7 +833,7 @@ void SingleWindowPipeServer::ServerLoop() {
             }
 
             if (accepted || running_.load(std::memory_order_acquire)) {
-                const char* reply = accepted ? "OK\n" : "ERR\n";
+                const char* reply = accepted ? "OK\n" : (refused_full ? "FULL\n" : "ERR\n");
                 OVERLAPPED write_ov{};
                 write_ov.hEvent = connect_ev;
                 ResetEvent(connect_ev);
@@ -687,7 +854,9 @@ void SingleWindowPipeServer::ServerLoop() {
                 current_pipe = nullptr;
                 continue;
             }
-            DisconnectNamedPipe(current_pipe);
+            if (!refused_full) {
+                DisconnectNamedPipe(current_pipe);
+            }
         }
 
         CloseHandle(current_pipe);

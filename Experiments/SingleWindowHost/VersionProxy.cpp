@@ -20,6 +20,7 @@
 #include <memory>
 
 #include "Experiments/SingleWindowHost/HostCrashDiagnostics.h"
+#include "Experiments/SingleWindowHost/HostFeatureConfigLoader.h"
 #include "Experiments/SingleWindowHost/HostGcConfig.h"
 #include "Experiments/SingleWindowHost/NeutralHostBootstrap.h"
 #include "Experiments/SingleWindowHost/NeutralZaapStub.h"
@@ -274,8 +275,11 @@ int HookIl2CppInit(const char* domain_name) {
                 return 0;
             }
         } else {
+            auto* pipe = state->live_host.FeatureConfig().enable_multi_session
+                ? &state->pipe_server
+                : nullptr;
             state->live_host.InitializeAfterIl2CppInit(
-                game_assembly, client_root, profiles_root, &state->pipe_server);
+                game_assembly, client_root, profiles_root, pipe);
         }
     }
     return rc;
@@ -312,16 +316,29 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR data_dir, LPWSTR cmd_line, int
 
     LPWSTR effective_cmd_line = cmd_line;
     namespace host = single_window::experiments::host;
+    const auto client_root = ResolveClientRoot();
+    const auto feature_cfg = host::LoadHostFeatureConfig(client_root);
+    state->live_host.SetFeatureConfig(feature_cfg);
+
     const bool dedicated = host::NeutralHostBootstrap::IsDedicatedProcess();
     const std::wstring default_pipe_name = host::ResolveDefaultPipeName();
     if (dedicated) {
+        const std::size_t shard_index = host::NeutralHostBootstrap::DedicatedShardIndex();
+        const std::wstring shard_pipe_name =
+            host::ResolveShardPipeName(default_pipe_name, shard_index);
+        state->live_host.SetShardIndex(shard_index);
+        const std::size_t pre_init_cap =
+            single_window::core::sessions::ClampMaxAccountsPerHost(feature_cfg.max_accounts_per_host);
+        state->pipe_server.SetCapacityCheck([pre_init_cap](std::size_t pending_count) {
+            return pending_count < pre_init_cap;
+        });
+
         wchar_t exe_path[MAX_PATH]{};
         const auto exe_len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
-        const auto client_root = ResolveClientRoot();
         if (!exe_len || exe_len >= MAX_PATH || client_root.empty() ||
             !state->live_host.PreflightNeutralHost(client_root, ResolveProfilesRoot(client_root)) ||
             !state->neutral_bootstrap.Prepare(exe_path, cmd_line) ||
-            !state->pipe_server.StartListening(default_pipe_name.c_str()) ||
+            !state->pipe_server.StartListening(shard_pipe_name.c_str()) ||
             !state->pipe_server.WaitForFirstLaunch()) {
             return ERROR_NOT_READY;
         }
@@ -335,7 +352,9 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR data_dir, LPWSTR cmd_line, int
             crash_guard_ok ? "crash_handler=guard_installed" : "crash_handler=guard_unavailable");
 
         // Configure GC env before loading GameAssembly.dll so bdwgc picks up host sizing.
-        host::ConfigureHostGcEnvironment();
+        if (feature_cfg.enable_runtime_tuning) {
+            host::ConfigureHostGcEnvironment();
+        }
         if (state->il2cpp_init_hook.PreloadAndInstall(client_root, &HookIl2CppInit)) {
             state->neutral_bootstrap.Activate(&OnNeutralStartupWatchdogTimeout);
             if (wchar_t* neutral_cmd = state->neutral_bootstrap.CommandLine()) {
@@ -344,15 +363,29 @@ int WINAPI HookUnityMain2(HINSTANCE inst, LPCWSTR data_dir, LPWSTR cmd_line, int
         } else {
             return ERROR_NOT_READY;
         }
+    } else if (!feature_cfg.enable_multi_session) {
+        // Modular optimization-only mode: keep normal multi-process Dofus.exe windows
+        // and only attach selected runtime optimizations inside this process.
+        if (!client_root.empty()) {
+            (void)host::diagnostics::StartSessionDiagnostics(g_self_module);
+            (void)state->crash_helper_guard.Install([]() noexcept {
+                host::diagnostics::WriteSessionDiagnosticLine("crash_handler=blocked");
+            });
+            if (feature_cfg.enable_runtime_tuning) {
+                host::ConfigureHostGcEnvironment();
+            }
+            (void)state->il2cpp_init_hook.PreloadAndInstall(client_root, &HookIl2CppInit);
+        }
     } else if (auto zaap = host::ReadZaapParamsFromEnvironment()) {
-        auto election = state->pipe_server.ElectOrRelay(
-            default_pipe_name.c_str(), host::kDefaultInitMutexName, *zaap, true, false,
+        auto election = state->pipe_server.ElectOrRelaySharded(
+            default_pipe_name, host::kDefaultInitMutexName, feature_cfg.max_host_shards,
+            *zaap, true, false,
             [] {
                 const auto root = ResolveClientRoot();
                 return !root.empty() && host::SingleWindowLiveHost::CanStartNeutralHost(
                     root, ResolveProfilesRoot(root));
             },
-            &host::NeutralHostBootstrap::StartDedicatedProcess);
+            &host::NeutralHostBootstrap::StartDedicatedProcessForShard);
         zaap->Scrub();
         if (election.role == host::HostElectionRole::RelayedToHost) {
             host::ClearZaapHashEnvironment();

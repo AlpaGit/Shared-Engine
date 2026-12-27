@@ -186,123 +186,132 @@ void SingleWindowLiveHost::InitializeOnMainThread() {
     }
     main_thread_initialized_ = true;
 
-    projection_backend_ = std::make_unique<adapters::presentation::unity::UnityViewProjectionBackend>(
-        game_assembly_module_);
-    const auto proj_res = projection_backend_->ResolveSymbols();
-    const bool render_observer_ok = proj_res.ok && projection_backend_->InstallRenderObserver();
-    bool run_in_background_ok = false;
-    if (IsNeutral() && proj_res.ok) {
-        run_in_background_ok = projection_backend_->EnableRunInBackground();
-    }
-    LogLine(std::string("projection=resolve ok=") + (proj_res.ok ? "1" : "0") +
-            " backend=" + adapters::presentation::unity::SceneIsolationBackendKindName(proj_res.scene_isolation_backend) +
-            " isolated=" + (proj_res.can_create_isolated_scene ? "1" : "0") +
-            " render_observer=" + (render_observer_ok ? "1" : "0") +
-            " begin_camera_observer=" +
-            ((render_observer_ok && projection_backend_->HasBeginCameraRenderingObserver()) ? "1" : "0") +
-            " run_in_background=" + (run_in_background_ok ? "1" : "0"));
-
-    zaap_backend_ = std::make_unique<adapters::sessions::dofus::ZaapBootstrapBackend>(
-        game_assembly_module_);
-    const auto zaap_res = zaap_backend_->ResolveSymbols();
-    LogLine(std::string("zaap=resolve ok=") + (zaap_res.ok ? "1" : "0"));
-
-    if (profile_supports_secondary_compositor_ && secondary_targets_.Complete()) {
-        secondary_bootstrap_ = std::make_unique<adapters::sessions::dofus::SecondaryCompositorBootstrap>(
-            game_assembly_module_, secondary_targets_);
-        secondary_bootstrap_->SetNeutralHostMode(IsNeutral());
-        LogLine("map_binding=area_input map_pass=begin_camera_rendering");
-        const auto sec_res = secondary_bootstrap_->ResolveSymbols();
-        const std::size_t static_refs = secondary_bootstrap_->IsolatedStaticRefCount();
-        const std::size_t static_vals = secondary_bootstrap_->IsolatedStaticValCount();
-        bool hooks_ok = false;
-        if (sec_res.ok) {
-            hooks_ok = secondary_bootstrap_->InstallHooks();
+    if (feature_config_.enable_multi_session) {
+        projection_backend_ = std::make_unique<adapters::presentation::unity::UnityViewProjectionBackend>(
+            game_assembly_module_);
+        const auto proj_res = projection_backend_->ResolveSymbols();
+        const bool render_observer_ok = proj_res.ok && projection_backend_->InstallRenderObserver();
+        bool run_in_background_ok = false;
+        if (IsNeutral() && proj_res.ok) {
+            run_in_background_ok = projection_backend_->EnableRunInBackground();
         }
-        if (hooks_ok && lifecycle_backend_) {
-            adapters::lifecycle::dofus::Il2CppLifecycleBackend::CompositorUpdateContextHooks ctx_hooks{};
-            ctx_hooks.enter = &SingleWindowLiveHost::EnterUpdateContextBridge;
-            ctx_hooks.leave = &SingleWindowLiveHost::LeaveUpdateContextBridge;
-            ctx_hooks.user_data = this;
-            lifecycle_backend_->SetUpdateContextHooks(ctx_hooks);
-            if (projection_backend_) {
-                projection_backend_->SetBeginCameraRenderingCallback(
-                    &SingleWindowLiveHost::BeginCameraRenderingBridge, this);
+        LogLine(std::string("projection=resolve ok=") + (proj_res.ok ? "1" : "0") +
+                " backend=" + adapters::presentation::unity::SceneIsolationBackendKindName(proj_res.scene_isolation_backend) +
+                " isolated=" + (proj_res.can_create_isolated_scene ? "1" : "0") +
+                " render_observer=" + (render_observer_ok ? "1" : "0") +
+                " begin_camera_observer=" +
+                ((render_observer_ok && projection_backend_->HasBeginCameraRenderingObserver()) ? "1" : "0") +
+                " run_in_background=" + (run_in_background_ok ? "1" : "0"));
+
+        zaap_backend_ = std::make_unique<adapters::sessions::dofus::ZaapBootstrapBackend>(
+            game_assembly_module_);
+        const auto zaap_res = zaap_backend_->ResolveSymbols();
+        LogLine(std::string("zaap=resolve ok=") + (zaap_res.ok ? "1" : "0"));
+
+        if (profile_supports_secondary_compositor_ && secondary_targets_.Complete()) {
+            secondary_bootstrap_ = std::make_unique<adapters::sessions::dofus::SecondaryCompositorBootstrap>(
+                game_assembly_module_, secondary_targets_);
+            secondary_bootstrap_->SetNeutralHostMode(IsNeutral());
+            LogLine("map_binding=area_input map_pass=begin_camera_rendering");
+            const auto sec_res = secondary_bootstrap_->ResolveSymbols();
+            const std::size_t static_refs = secondary_bootstrap_->IsolatedStaticRefCount();
+            const std::size_t static_vals = secondary_bootstrap_->IsolatedStaticValCount();
+            bool hooks_ok = false;
+            if (sec_res.ok) {
+                hooks_ok = secondary_bootstrap_->InstallHooks();
             }
-        } else {
-            secondary_bootstrap_.reset();
+            if (hooks_ok && lifecycle_backend_) {
+                adapters::lifecycle::dofus::Il2CppLifecycleBackend::CompositorUpdateContextHooks ctx_hooks{};
+                ctx_hooks.enter = &SingleWindowLiveHost::EnterUpdateContextBridge;
+                ctx_hooks.leave = &SingleWindowLiveHost::LeaveUpdateContextBridge;
+                ctx_hooks.user_data = this;
+                lifecycle_backend_->SetUpdateContextHooks(ctx_hooks);
+                if (projection_backend_) {
+                    projection_backend_->SetBeginCameraRenderingCallback(
+                        &SingleWindowLiveHost::BeginCameraRenderingBridge, this);
+                }
+            } else {
+                secondary_bootstrap_.reset();
+            }
+            LogLine(std::string("secondary_compositor=init resolve=") + (sec_res.ok ? "1" : "0") +
+                    " hooks=" + (hooks_ok ? "1" : "0") +
+                    " state_machines=" + std::to_string(sec_res.state_machine_detours_planned) +
+                    " static_refs=" + std::to_string(static_refs) +
+                    " static_vals=" + std::to_string(static_vals) +
+                    " static_excluded=" + std::to_string(sec_res.static_excluded_fields) +
+                    " no_mutable=" + std::to_string(sec_res.static_no_mutable_classes) +
+                    " detail=" + sec_res.detail);
         }
-        LogLine(std::string("secondary_compositor=init resolve=") + (sec_res.ok ? "1" : "0") +
-                " hooks=" + (hooks_ok ? "1" : "0") +
-                " state_machines=" + std::to_string(sec_res.state_machine_detours_planned) +
-                " static_refs=" + std::to_string(static_refs) +
-                " static_vals=" + std::to_string(static_vals) +
-                " static_excluded=" + std::to_string(sec_res.static_excluded_fields) +
-                " no_mutable=" + std::to_string(sec_res.static_no_mutable_classes) +
-                " detail=" + sec_res.detail);
-    }
 
-    core::audio::IAudioBackend* effective_audio_backend = audio_backend_;
-    if (effective_audio_backend == nullptr && game_assembly_module_ != nullptr &&
-        profile_supports_secondary_compositor_) {
-        owned_audio_backend_ =
-            std::make_unique<adapters::audio::fmod::AudioManagerFmodBackend>(game_assembly_module_);
-        adapters::audio::fmod::AudioContextCallbacks audio_cbs{};
-        audio_cbs.resolve_active_slot = &SingleWindowLiveHost::ResolveAudioActiveSlotBridge;
-        audio_cbs.is_neutral_host = &SingleWindowLiveHost::IsAudioNeutralHostBridge;
-        audio_cbs.get_arbiter = &SingleWindowLiveHost::GetAudioArbiterBridge;
-        audio_cbs.user_data = this;
-        owned_audio_backend_->SetContextCallbacks(audio_cbs);
-        const auto audio_res = owned_audio_backend_->ResolveSymbols(audio_targets_);
-        const bool audio_hooks_ok = audio_res.ok && owned_audio_backend_->InstallHooks();
-        if (audio_hooks_ok) {
-            effective_audio_backend = owned_audio_backend_.get();
-        } else {
-            owned_audio_backend_.reset();
+        core::audio::IAudioBackend* effective_audio_backend = audio_backend_;
+        if (effective_audio_backend == nullptr && game_assembly_module_ != nullptr &&
+            profile_supports_secondary_compositor_) {
+            owned_audio_backend_ =
+                std::make_unique<adapters::audio::fmod::AudioManagerFmodBackend>(game_assembly_module_);
+            adapters::audio::fmod::AudioContextCallbacks audio_cbs{};
+            audio_cbs.resolve_active_slot = &SingleWindowLiveHost::ResolveAudioActiveSlotBridge;
+            audio_cbs.is_neutral_host = &SingleWindowLiveHost::IsAudioNeutralHostBridge;
+            audio_cbs.get_arbiter = &SingleWindowLiveHost::GetAudioArbiterBridge;
+            audio_cbs.user_data = this;
+            owned_audio_backend_->SetContextCallbacks(audio_cbs);
+            const auto audio_res = owned_audio_backend_->ResolveSymbols(audio_targets_);
+            const bool audio_hooks_ok = audio_res.ok && owned_audio_backend_->InstallHooks();
+            if (audio_hooks_ok) {
+                effective_audio_backend = owned_audio_backend_.get();
+            } else {
+                owned_audio_backend_.reset();
+            }
+            LogLine(std::string("audio_fmod=init resolve=") + (audio_res.ok ? "1" : "0") +
+                    " hooks=" + (audio_hooks_ok ? "1" : "0") +
+                    " detail=" + audio_res.detail);
         }
-        LogLine(std::string("audio_fmod=init resolve=") + (audio_res.ok ? "1" : "0") +
-                " hooks=" + (audio_hooks_ok ? "1" : "0") +
-                " detail=" + audio_res.detail);
-    }
 
-    const auto inc = host_incarnation_seq_.Next();
-    InitializeHostComposition(*inc);
-    if (!client_root_.empty()) {
-        ui_preferences_store_ = std::make_unique<FileUiPreferencesStore>(
-            client_root_ / "single-window-ui.ini");
+        const auto inc = host_incarnation_seq_.Next();
+        InitializeHostComposition(*inc);
+        if (!client_root_.empty()) {
+            ui_preferences_store_ = std::make_unique<FileUiPreferencesStore>(
+                client_root_ / "single-window-ui.ini");
+        }
+        presentation::input::InputCancelCallbacks cancel_cbs{};
+        cancel_cbs.on_owner_revoked = [this](core::sessions::SessionKey) {
+            if (accounts_ui_adapter_) accounts_ui_adapter_->RevokeTransientInput();
+        };
+        presentation_ = std::make_unique<bootstrap::presentation::PresentationComposition>(
+            host_composition_->Registry(), *this, effective_audio_backend,
+            std::move(cancel_cbs), ui_preferences_store_.get());
+        // Keep the focused tab audible when the OS window loses focus so the client's own
+        // audio settings (e.g. autoMuteWhenInactive) remain authoritative while background
+        // tabs stay muted by the arbiter.
+        (void)presentation_->Audio().SetOsUnfocusedPolicy(
+            core::audio::OsUnfocusedAudioPolicy::KeepAudible);
+    } else {
+        const auto inc = host_incarnation_seq_.Next();
+        InitializeHostComposition(*inc);
+        LogLine("host=optimizations_only_mode multi_session=0");
     }
-    presentation::input::InputCancelCallbacks cancel_cbs{};
-    cancel_cbs.on_owner_revoked = [this](core::sessions::SessionKey) {
-        if (accounts_ui_adapter_) accounts_ui_adapter_->RevokeTransientInput();
-    };
-    presentation_ = std::make_unique<bootstrap::presentation::PresentationComposition>(
-        host_composition_->Registry(), *this, effective_audio_backend,
-        std::move(cancel_cbs), ui_preferences_store_.get());
-    // Keep the focused tab audible when the OS window loses focus so the client's own
-    // audio settings (e.g. autoMuteWhenInactive) remain authoritative while background
-    // tabs stay muted by the arbiter.
-    (void)presentation_->Audio().SetOsUnfocusedPolicy(
-        core::audio::OsUnfocusedAudioPolicy::KeepAudible);
 
 #ifdef _WIN32
     if (game_assembly_module_ != nullptr) {
         perf_.gc_probe.Bind(game_assembly_module_);
         const bool unity_mem_ok = perf_.unity_mem_probe.Bind(game_assembly_module_);
-        const bool tuning_ok = perf_.runtime_tuning.Bind(game_assembly_module_);
+        const bool tuning_ok = feature_config_.enable_runtime_tuning &&
+            perf_.runtime_tuning.Bind(game_assembly_module_);
         const auto tuning_st = perf_.runtime_tuning.Stats();
-        const bool anim_pace_ok = perf_.animator_pacing.Bind(
-            game_assembly_module_,
-            {secondary_targets_.animator2d_namespace,
-             secondary_targets_.animator2d_type,
-             secondary_targets_.animator2d_renderer_interface_namespace,
-             secondary_targets_.animator2d_renderer_interface_type,
-             adapters::presentation::unity::kFirstSecondaryLayer,
-             adapters::presentation::unity::kMaxSecondaryLayer});
+        const bool anim_pace_ok = feature_config_.enable_animator2d_pacing &&
+            perf_.animator_pacing.Bind(
+                game_assembly_module_,
+                {secondary_targets_.animator2d_namespace,
+                 secondary_targets_.animator2d_type,
+                 secondary_targets_.animator2d_renderer_interface_namespace,
+                 secondary_targets_.animator2d_renderer_interface_type,
+                 adapters::presentation::unity::kFirstSecondaryLayer,
+                 adapters::presentation::unity::kMaxSecondaryLayer});
         const auto anim_st = perf_.animator_pacing.Stats();
-        const bool ui_mem_ok = perf_.ui_memory_cleanup.Bind(
-            game_assembly_module_,
-            secondary_targets_.ui_tracker_namespace,
-            secondary_targets_.ui_tracker_type);
+        const bool ui_mem_ok = feature_config_.enable_ui_memory_cleanup &&
+            perf_.ui_memory_cleanup.Bind(
+                game_assembly_module_,
+                secondary_targets_.ui_tracker_namespace,
+                secondary_targets_.ui_tracker_type);
         const auto ui_mem_st = perf_.ui_memory_cleanup.Stats();
         const auto gc_snap = perf_.gc_probe.Sample();
         auto read_env = [](const char* name, char* buf, DWORD cap) noexcept -> const char* {
@@ -376,6 +385,19 @@ void SingleWindowLiveHost::OnCompositorPass(
     }
 
     if (exit_requested_) return;
+    if (!feature_config_.enable_multi_session) {
+        const bool new_logical_frame = host_composition_
+            ? host_composition_->FrameCoordinator().OnCompositorPass(input).ran_logical_frame_work
+            : true;
+        if (new_logical_frame) {
+            ++logical_frame_counter_;
+            RunPeriodicMaintenance(input.timestamp_ns, 1u);
+            if (feature_config_.enable_animator2d_pacing) {
+                perf_.animator_pacing.Tick(1u, input.timestamp_ns / 1'000'000ull);
+            }
+        }
+        return;
+    }
     if (IsNeutral() && !host_.Ready() && !loading_overlay_.IsAllocated()) {
         EnsureEarlyNeutralLoadingOverlay(input.timestamp_ns);
     }
@@ -650,7 +672,10 @@ void SingleWindowLiveHost::BeginShutdownBeforeClientQuit() {
         return;
     }
     shutdown_begun_.store(true, std::memory_order_release);
-    if (pipe_server_) pipe_server_->Stop();
+    if (pipe_server_) {
+        pipe_server_->SetCapacityCheck({});
+        pipe_server_->Stop();
+    }
     stall_sampler_.Stop();
     // Workers must finish detaching while the runtime they borrow is still alive.
     perf_.animator_pacing.Shutdown();
@@ -718,6 +743,7 @@ void SingleWindowLiveHost::BeginShutdownBeforeClientQuit() {
         TeardownSecondarySlot(i);
         slots_[i] = {};
     }
+    RefreshOccupiedAccountSlots();
 }
 
 void SingleWindowLiveHost::CompleteShutdownAfterClientQuit() {

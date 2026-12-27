@@ -126,6 +126,30 @@ bool SingleWindowLiveHost::HasUniqueIdentity(
     return true;
 }
 
+void SingleWindowLiveHost::RefreshOccupiedAccountSlots() noexcept {
+    std::size_t occupied = 0u;
+    const std::size_t start = IsNeutral() ? 1u : 0u;
+    for (std::size_t s = start; s < kMaxSlots; ++s) {
+        if (s == 0u && !IsNeutral()) {
+            if (host_.Ready() || slots_[0].phase != SlotPhase::Empty) {
+                ++occupied;
+            }
+            continue;
+        }
+        if (slots_[s].phase != SlotPhase::Empty || slots_[s].teardown_status.IsUnloadPending()) {
+            ++occupied;
+        }
+    }
+    occupied_account_slots_.store(occupied, std::memory_order_release);
+}
+
+std::size_t SingleWindowLiveHost::EffectiveMaxAccountsPerHost() const noexcept {
+    const std::size_t hard_cap = IsNeutral() ? (kMaxSlots - 1u) : kMaxSlots;
+    const std::size_t configured =
+        core::sessions::ClampMaxAccountsPerHost(feature_config_.max_accounts_per_host);
+    return configured < hard_cap ? configured : hard_cap;
+}
+
 void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
     if (!zaap_backend_ || !zaap_backend_->IsResolved()) {
         return;
@@ -143,6 +167,11 @@ void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
         if (core::sessions::IsSlotPhaseTransitioning(ToCoreSlotPhase(slots_[s].phase))) {
             return;
         }
+    }
+
+    const std::size_t max_accounts = EffectiveMaxAccountsPerHost();
+    if (ActiveHostedAccountCount() >= max_accounts) {
+        return;
     }
 
     auto slot_is_free = [&](std::size_t s) noexcept {
@@ -187,8 +216,12 @@ void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
             }
         }
         if (free_slot == 0u) return;
+        // Reserve capacity atomically before popping so the pipe worker never observes
+        // a transient drop below max_accounts_per_host between pop and slot assignment.
+        occupied_account_slots_.fetch_add(1u, std::memory_order_acq_rel);
         pending = pipe_server_->PopPendingLaunch(connection);
         if (!pending.has_value()) {
+            RefreshOccupiedAccountSlots();
             return;
         }
     }
@@ -197,6 +230,7 @@ void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
     idle_exit_grace_.Reset();
     if (!secondary_bootstrap_ || !secondary_bootstrap_->AreHooksInstalled()) {
         pending->Scrub();
+        RefreshOccupiedAccountSlots();
         LogLine("session=rejected_isolation_unavailable");
         return;
     }
@@ -205,6 +239,7 @@ void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
     auto link = zaap_backend_->OpenSecondaryLink(*pending, &detail);
     pending->Scrub();
     if (!link.has_value()) {
+        RefreshOccupiedAccountSlots();
         LogLine("session=zaap_open_failed slot=" + std::to_string(AccountNumber(free_slot)) + " detail=" + detail);
         return;
     }
@@ -215,6 +250,7 @@ void SingleWindowLiveHost::ProcessIncomingLaunches(std::uint64_t now_ns) {
     slot.phase_started_ns = now_ns;
     slot.phase_started_logical_frame = logical_frame_counter_;
     slot.phase = SlotPhase::ZaapLinking;
+    RefreshOccupiedAccountSlots();
     LogLine("session=zaap_linking slot=" + std::to_string(AccountNumber(free_slot)));
 }
 
@@ -398,7 +434,7 @@ void SingleWindowLiveHost::TeardownSecondarySlot(std::size_t slot_index) {
     slot.disconnect_lease.reset();
     slot.was_session_observed = false;
     CloseAccount(slot_index);
-    if (slot.unity_view.ui_document_gchandle != 0u) {
+    if (feature_config_.enable_ui_memory_cleanup && slot.unity_view.ui_document_gchandle != 0u) {
         const auto purged =
             perf_.ui_memory_cleanup.PurgeClosedDocumentHandleVisualElements(slot.unity_view.ui_document_gchandle);
         if (purged > 0u) {
@@ -412,7 +448,7 @@ void SingleWindowLiveHost::TeardownSecondarySlot(std::size_t slot_index) {
     if (projection_backend_ && slot.unity_view.IsAllocated()) {
         slot.teardown_status = projection_backend_->BeginDestroyIsolatedSessionView(slot.unity_view);
     }
-    if (had_active_slot) {
+    if (had_active_slot && feature_config_.enable_runtime_tuning) {
         perf_.runtime_tuning.ScheduleCloseCleanup(perf_.prev_frame_ts_ns);
     }
     if (zaap_backend_ && slot.zaap_link.IsAllocated()) {
@@ -424,6 +460,7 @@ void SingleWindowLiveHost::TeardownSecondarySlot(std::size_t slot_index) {
     const bool notify_launcher = static_cast<bool>(slot.launch_connection);
     slot = {};
     slot.teardown_status = keep_teardown;
+    RefreshOccupiedAccountSlots();
     if (notify_launcher) {
         LogLine("session=launch_released slot=" + std::to_string(AccountNumber(slot_index)));
     }
@@ -586,6 +623,7 @@ void SingleWindowLiveHost::AdvanceSecondarySlots(std::uint64_t now_ns) {
             }
         }
     }
+    RefreshOccupiedAccountSlots();
 }
 
 }  // namespace single_window::experiments::host

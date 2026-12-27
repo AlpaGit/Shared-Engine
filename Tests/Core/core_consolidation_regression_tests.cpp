@@ -7,6 +7,7 @@
 
 #include "Runtime/Core/Events/SessionMailbox.h"
 #include "Runtime/Core/Scheduling/SessionScheduler.h"
+#include "Runtime/Core/Sessions/HostFeatureConfig.h"
 #include "Runtime/Core/Sessions/SessionRegistry.h"
 
 namespace {
@@ -970,6 +971,51 @@ void TestMultiWindowParityReusedEntityAndReentrantResumptionsBySessionKey() {
     REQUIRE(mailbox.HostAccounting().IsDrained());
 }
 
+void TestHostFeatureConfigIniAndClamping() {
+    const HostFeatureConfig defaults{};
+    REQUIRE(defaults.enable_multi_session);
+    REQUIRE(defaults.enable_animator2d_pacing);
+    REQUIRE(defaults.enable_ui_memory_cleanup);
+    REQUIRE(defaults.enable_runtime_tuning);
+    REQUIRE(defaults.enable_lazy_background_ui);
+    REQUIRE(defaults.enable_shared_map_environment);
+    REQUIRE(defaults.max_accounts_per_host == 8u);
+    REQUIRE(defaults.max_host_shards == 4u);
+
+    const char* ini =
+        "[shared-engine]\n"
+        "# Comment line\n"
+        "optimizations_only = yes  ; disable multi-session window\n"
+        "enable_animator2d_pacing = FALSE\n"
+        "enable_ui_memory_cleanup = on\n"
+        "enable_runtime_tuning = 1\n"
+        "enable_lazy_background_ui = off\n"
+        "enable_shared_map_environment = 0\n"
+        "max_accounts_per_host = 4 # 2x4 sharding\n"
+        "max_host_shards = 99\n"
+        "unknown_setting = 123\n";
+    const HostFeatureConfig parsed = ParseHostFeatureConfigIni(ini);
+    REQUIRE(!parsed.enable_multi_session);
+    REQUIRE(!parsed.enable_animator2d_pacing);
+    REQUIRE(parsed.enable_ui_memory_cleanup);
+    REQUIRE(parsed.enable_runtime_tuning);
+    REQUIRE(!parsed.enable_lazy_background_ui);
+    REQUIRE(!parsed.enable_shared_map_environment);
+    REQUIRE(parsed.max_accounts_per_host == 4u);
+    REQUIRE(parsed.max_host_shards == kMaxHostShards);
+
+    // Zero or out-of-range values clamp safely, and invalid booleans leave settings untouched.
+    HostFeatureConfig clamped = parsed;
+    REQUIRE(ApplyHostFeatureSetting(clamped, "max_accounts_per_host", "0"));
+    REQUIRE(clamped.max_accounts_per_host == kMinAccountsPerHost);
+    REQUIRE(ApplyHostFeatureSetting(clamped, "max_host_shards", "0"));
+    REQUIRE(clamped.max_host_shards == kMinHostShards);
+    REQUIRE(!ApplyHostFeatureSetting(clamped, "enable_multi_session", "maybe"));
+    REQUIRE(!clamped.enable_multi_session);
+    REQUIRE(ApplyHostFeatureSetting(clamped, "enable_multi_session", "true"));
+    REQUIRE(clamped.enable_multi_session);
+}
+
 }  // namespace
 
 int main() {
@@ -987,6 +1033,7 @@ int main() {
     TestFailedRestitutionProtectionSurvivesMailboxDestruction();
     TestMultiWindowParityBackgroundBurstsWithoutStarvationBySessionKey();
     TestMultiWindowParityReusedEntityAndReentrantResumptionsBySessionKey();
-    std::cout << "PASS: SW-02.1 consolidation regression, zero-alloc, multi-window parity & endurance tests passed (14 scenarios).\n";
+    TestHostFeatureConfigIniAndClamping();
+    std::cout << "PASS: SW-02.1 consolidation regression, zero-alloc, multi-window parity & endurance tests passed (15 scenarios).\n";
     return 0;
 }

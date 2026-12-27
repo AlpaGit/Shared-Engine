@@ -25,7 +25,9 @@ public:
 
     // Only the dedicated process initializes Unity. The caller owns its process handle.
     static void* StartDedicatedProcess();
+    static void* StartDedicatedProcessForShard(std::size_t shard_index);
     static bool IsDedicatedProcess();
+    static std::size_t DedicatedShardIndex();
 
     // Starts the neutral ZAAP stub, builds accountless CLI arguments (--canLogin false),
     // and temporarily switches technical ZAAP_* process environment variables.

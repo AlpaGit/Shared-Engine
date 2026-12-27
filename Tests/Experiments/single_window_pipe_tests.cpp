@@ -255,6 +255,89 @@ void TestDefaultPipeNameIsSessionScopedAndStalledPeerCancelsCleanly() {
 #endif
 }
 
+void TestShardedCapacityOverflowAndReclaim() {
+#ifdef _WIN32
+    const auto suffix = std::to_wstring(GetCurrentProcessId());
+    const std::wstring base_pipe = L"\\\\.\\pipe\\SingleWindowShardTest_" + suffix;
+    const std::wstring base_mutex = L"Local\\SingleWindowShardMutex_" + suffix;
+
+    // Shard 0 preserves the base name; shard >= 1 gets an explicit suffix.
+    REQUIRE(ResolveShardPipeName(base_pipe, 0u) == base_pipe);
+    REQUIRE(ResolveShardPipeName(base_pipe, 1u) == base_pipe + L"_shard1");
+    REQUIRE(ResolveShardMutexName(base_mutex, 0u) == base_mutex);
+    REQUIRE(ResolveShardMutexName(base_mutex, 2u) == base_mutex + L"_shard2");
+
+    auto make_params = [](int id) {
+        ZaapLaunchParams p{};
+        p.port = 26117;
+        p.game = "dofus";
+        p.release = "dofus3";
+        p.instance_id = id;
+        p.hash = "shard_secret_" + std::to_string(id);
+        return p;
+    };
+
+    // Shard 0 host capped at 2 active/queued accounts.
+    std::atomic<std::size_t> shard0_hosted{0u};
+    SingleWindowPipeServer shard0{};
+    shard0.SetCapacityCheck([&](std::size_t pending) {
+        return (shard0_hosted.load(std::memory_order_acquire) + pending) < 2u;
+    });
+    REQUIRE(shard0.StartListening(ResolveShardPipeName(base_pipe, 0u).c_str(), true));
+
+    // Accounts 1 and 2 land on shard 0.
+    SingleWindowPipeServer c1{}, c2{};
+    auto r1 = c1.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(1), true);
+    auto r2 = c2.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(2), true);
+    REQUIRE(r1.role == HostElectionRole::RelayedToHost && r1.shard_index == 0u);
+    REQUIRE(r2.role == HostElectionRole::RelayedToHost && r2.shard_index == 0u);
+    CloseHostProcessHandle(r1.host_process_handle);
+    CloseHostProcessHandle(r2.host_process_handle);
+
+    LaunchConnection conn1, conn2;
+    auto pop1 = shard0.PopPendingLaunch(conn1);
+    auto pop2 = shard0.PopPendingLaunch(conn2);
+    REQUIRE(pop1 && pop1->instance_id == 1);
+    REQUIRE(pop2 && pop2->instance_id == 2);
+    pop1->Scrub();
+    pop2->Scrub();
+    shard0_hosted.store(2u, std::memory_order_release);
+
+    // Account 3 sees shard 0 reply FULL and claims shard 1.
+    SingleWindowPipeServer shard1{};
+    auto r3 = shard1.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(3), true, true);
+    REQUIRE(r3.role == HostElectionRole::ClaimedAsHost);
+    REQUIRE(r3.shard_index == 1u);
+    REQUIRE(shard1.IsRunning());
+    REQUIRE(shard1.PendingCount() == 1u);
+
+    // Account 4 overflows shard 0 (still full) and relays to shard 1.
+    SingleWindowPipeServer c4{};
+    auto r4 = c4.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(4), true);
+    REQUIRE(r4.role == HostElectionRole::RelayedToHost);
+    REQUIRE(r4.shard_index == 1u);
+    CloseHostProcessHandle(r4.host_process_handle);
+
+    // Once shard 0 frees one slot, Account 5 lands back on shard 0.
+    shard0_hosted.store(1u, std::memory_order_release);
+    SingleWindowPipeServer c5{};
+    auto r5 = c5.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(5), true);
+    REQUIRE(r5.role == HostElectionRole::RelayedToHost);
+    REQUIRE(r5.shard_index == 0u);
+    CloseHostProcessHandle(r5.host_process_handle);
+
+    // If all shards are full, ElectOrRelaySharded falls back to vanilla without hanging.
+    shard0_hosted.store(2u, std::memory_order_release);
+    shard1.SetCapacityCheck([](std::size_t) { return false; });
+    SingleWindowPipeServer c6{};
+    auto r6 = c6.ElectOrRelaySharded(base_pipe, base_mutex, 2u, make_params(6), true);
+    REQUIRE(r6.role == HostElectionRole::FallbackVanilla);
+
+    shard0.Stop();
+    shard1.Stop();
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -262,6 +345,7 @@ int main() {
     TestIndependentClosures();
     TestElectAndRelayLoopback();
     TestNeutralStagingAndPreClaimDecline();
+    TestShardedCapacityOverflowAndReclaim();
     std::cout << "PASS: experiments_single_window_pipe\n";
     return 0;
 }

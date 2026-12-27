@@ -25,6 +25,7 @@ namespace {
 
 #ifdef _WIN32
 constexpr wchar_t kDedicatedHostOption[] = L"--single-window-neutral-host";
+constexpr wchar_t kDedicatedShardOption[] = L"--single-window-shard";
 
 struct FreeArguments {
     void operator()(wchar_t** items) const noexcept { LocalFree(items); }
@@ -143,7 +144,35 @@ bool NeutralHostBootstrap::IsDedicatedProcess() {
 #endif
 }
 
+std::size_t NeutralHostBootstrap::DedicatedShardIndex() {
+#ifdef _WIN32
+    int count = 0;
+    const std::unique_ptr<wchar_t*, FreeArguments> args(CommandLineToArgvW(GetCommandLineW(), &count));
+    if (!args) return 0u;
+    for (int i = 1; i + 1 < count; ++i) {
+        if (std::wstring_view(args.get()[i]) == kDedicatedShardOption) {
+            const std::wstring_view raw = args.get()[i + 1];
+            if (!raw.empty() && raw.size() <= 2u) {
+                std::size_t value = 0u;
+                bool ok = true;
+                for (wchar_t c : raw) {
+                    if (c < L'0' || c > L'9') { ok = false; break; }
+                    value = value * 10u + static_cast<std::size_t>(c - L'0');
+                }
+                if (ok && value < 8u) return value;
+            }
+            break;
+        }
+    }
+#endif
+    return 0u;
+}
+
 void* NeutralHostBootstrap::StartDedicatedProcess() {
+    return StartDedicatedProcessForShard(0u);
+}
+
+void* NeutralHostBootstrap::StartDedicatedProcessForShard(std::size_t shard_index) {
 #ifdef _WIN32
     if (IsDedicatedProcess()) return nullptr;
     wchar_t image[MAX_PATH]{};
@@ -158,7 +187,13 @@ void* NeutralHostBootstrap::StartDedicatedProcess() {
         L"LOCALAPPDATA", L"NUMBER_OF_PROCESSORS", L"OS", L"Path", L"PATHEXT",
         L"PROCESSOR_ARCHITECTURE", L"PROCESSOR_IDENTIFIER", L"ProgramData", L"ProgramFiles",
         L"ProgramFiles(x86)", L"ProgramW6432", L"PUBLIC", L"SESSIONNAME",
-        L"SINGLE_WINDOW_PROFILES_ROOT", L"SystemDrive", L"SystemRoot", L"TEMP", L"TMP",
+        L"SINGLE_WINDOW_PROFILES_ROOT",
+        L"SHARED_ENGINE_OPTIMIZATIONS_ONLY", L"SHARED_ENGINE_MULTI_SESSION",
+        L"SHARED_ENGINE_ANIMATOR2D_PACING", L"SHARED_ENGINE_UI_MEMORY_CLEANUP",
+        L"SHARED_ENGINE_RUNTIME_TUNING", L"SHARED_ENGINE_LAZY_BACKGROUND_UI",
+        L"SHARED_ENGINE_SHARED_MAP_ENV", L"SHARED_ENGINE_MAX_ACCOUNTS_PER_HOST",
+        L"SHARED_ENGINE_MAX_HOST_SHARDS",
+        L"SystemDrive", L"SystemRoot", L"TEMP", L"TMP",
         L"USERDOMAIN", L"USERNAME", L"USERPROFILE", L"windir", L"ZAAP_GAME", L"ZAAP_RELEASE"
     };
     std::wstring environment;
@@ -177,6 +212,10 @@ void* NeutralHostBootstrap::StartDedicatedProcess() {
     std::wstring command;
     AppendArgument(command, image);
     AppendArgument(command, kDedicatedHostOption);
+    if (shard_index > 0u) {
+        AppendArgument(command, kDedicatedShardOption);
+        AppendArgument(command, std::to_wstring(shard_index));
+    }
     AppendArgument(command, L"--langCode");
     AppendArgument(command, display.language);
     AppendArgument(command, L"--connectionPort");

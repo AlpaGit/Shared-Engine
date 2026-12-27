@@ -35,6 +35,7 @@
 #include "Runtime/Bootstrap/Host/HostLifetime.h"
 #include "Runtime/Bootstrap/Presentation/PresentationComposition.h"
 #include "Runtime/Core/Audio/AudioPolicy.h"
+#include "Runtime/Core/Sessions/HostFeatureConfig.h"
 #include "Runtime/Core/Sessions/SessionSlotPolicy.h"
 #include "Runtime/Presentation/Tabs/TabStrip.h"
 #include "Runtime/Presentation/Viewport/SceneSweepSchedule.h"
@@ -106,6 +107,23 @@ public:
     }
     void SetExternalObserver(ExternalHostObserver observer) noexcept {
         external_observer_ = observer;
+    }
+    void SetFeatureConfig(core::sessions::HostFeatureConfig config) noexcept {
+        config.max_accounts_per_host =
+            core::sessions::ClampMaxAccountsPerHost(config.max_accounts_per_host);
+        config.max_host_shards =
+            core::sessions::ClampMaxHostShards(config.max_host_shards);
+        feature_config_ = config;
+    }
+    const core::sessions::HostFeatureConfig& FeatureConfig() const noexcept {
+        return feature_config_;
+    }
+    void SetShardIndex(std::size_t shard_index) noexcept {
+        shard_index_ = shard_index;
+    }
+    std::size_t ShardIndex() const noexcept { return shard_index_; }
+    std::size_t ActiveHostedAccountCount() const noexcept {
+        return occupied_account_slots_.load(std::memory_order_acquire);
     }
 
     // Enqueues an externally supplied account launch (optional explicit slot 1..kMaxSlots-1).
@@ -320,6 +338,8 @@ private:
     void BeginGracefulSlotClose(std::size_t slot_index, std::uint64_t now_ns = 0u);
     void PollSlotDisconnect(std::size_t slot_index, std::uint64_t now_ns = 0u);
     void TeardownSecondarySlot(std::size_t slot_index);
+    void RefreshOccupiedAccountSlots() noexcept;
+    std::size_t EffectiveMaxAccountsPerHost() const noexcept;
     static std::uintptr_t EnterUpdateContextBridge(void* compositor_instance, void* user_data) noexcept;
     static void LeaveUpdateContextBridge(std::uintptr_t token, void* user_data) noexcept;
     static void BeginCameraRenderingBridge(void* camera, void* user_data) noexcept;
@@ -636,6 +656,9 @@ private:
     };
 
     HostPerfTelemetry perf_{};
+    core::sessions::HostFeatureConfig feature_config_{};
+    std::size_t shard_index_ = 0u;
+    std::atomic<std::size_t> occupied_account_slots_{0u};
     bool stall_sampler_enabled_ = false;
     MainThreadStallSampler stall_sampler_{};
     std::atomic<bool> active_{false};

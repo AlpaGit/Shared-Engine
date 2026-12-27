@@ -21,6 +21,10 @@ inline constexpr wchar_t kDefaultInitMutexName[] = L"Local\\DofusSingleWindowHos
 // concurrent users / RDP sessions never collide on the global \\.\pipe\ namespace.
 std::wstring ResolveDefaultPipeName();
 
+// Derives the pipe / mutex name for a host shard (shard 0 preserves the legacy name).
+std::wstring ResolveShardPipeName(const std::wstring& base_pipe_name, std::size_t shard_index);
+std::wstring ResolveShardMutexName(const std::wstring& base_mutex_name, std::size_t shard_index);
+
 enum class HostElectionRole {
     FallbackVanilla = 0,
     ClaimedAsHost = 1,
@@ -34,6 +38,7 @@ using LaunchConnection = std::shared_ptr<void>;
 struct HostElectionResult {
     HostElectionRole role = HostElectionRole::FallbackVanilla;
     unsigned long host_pid = 0;
+    std::size_t shard_index = 0u;
     void* host_process_handle = nullptr;  // Owned HANDLE when RelayedToHost (close via CloseHostProcessHandle).
     LaunchConnection connection{};
     std::string detail{};
@@ -59,6 +64,9 @@ public:
     SingleWindowPipeServer(const SingleWindowPipeServer&) = delete;
     SingleWindowPipeServer& operator=(const SingleWindowPipeServer&) = delete;
 
+    using CapacityCheck = std::function<bool(std::size_t pending_count)>;
+    using DedicatedShardStarter = std::function<void*(std::size_t shard_index)>;
+
     // Attempts to relay launch_params to an existing host on pipe_name; if none exists,
     // invokes optional before_claim (while holding init_mutex_name), then claims host
     // ownership by creating the first pipe instance and starting the listener.
@@ -75,6 +83,22 @@ public:
         bool stage_initial_launch = false,
         const std::function<bool()>& before_claim = {},
         void* (*start_dedicated)() = nullptr);
+
+    // Sharded election across shard indices [0, max_shards). When an active shard
+    // replies FULL, advances to the next shard and relays or spawns a new host there.
+    HostElectionResult ElectOrRelaySharded(
+        const std::wstring& base_pipe_name,
+        const std::wstring& base_mutex_name,
+        std::size_t max_shards,
+        const adapters::sessions::dofus::ZaapLaunchParams& launch_params,
+        bool verify_same_executable = true,
+        bool stage_initial_launch = false,
+        const std::function<bool()>& before_claim = {},
+        const DedicatedShardStarter& start_dedicated_shard = {});
+
+    // Optional admission predicate invoked under queue_mutex_ before accepting a relayed launch.
+    // When it returns false, the server replies FULL so the launcher can overflow to the next shard.
+    void SetCapacityCheck(CapacityCheck check);
 
     // Starts the server directly (primarily for unit tests or pre-claimed hosts).
     bool StartListening(const wchar_t* pipe_name, bool verify_same_executable = true);
@@ -106,6 +130,7 @@ private:
     mutable std::mutex queue_mutex_{};
     std::condition_variable queue_changed_{};
     bool sealed_ = false;
+    CapacityCheck capacity_check_{};
     struct PendingLaunch {
         adapters::sessions::dofus::ZaapLaunchParams params;
         LaunchConnection connection;
