@@ -39,6 +39,8 @@ void TestLogStorageClassification() {
     using diag::DiagnosticFile;
     using diag::LogStorage;
 
+    REQUIRE(std::wstring_view(diag::kDiagnosticDirectory) == L"shared-engine-logs");
+
     REQUIRE(ClassifyDiagnosticFile(L"single-window-123-0123456789abcdef.log") == DiagnosticFile::Raw);
     REQUIRE(ClassifyDiagnosticFile(L"single-window-perf-92-0123456789abcdef.log") == DiagnosticFile::Raw);
     REQUIRE(ClassifyDiagnosticFile(L"single-window-crash-92-0123456789abcdef.log") == DiagnosticFile::Raw);

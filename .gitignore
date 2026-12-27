@@ -9,7 +9,7 @@
 *.dmp.part
 *.log
 *.log.cab
-/single-window-logs/
+/shared-engine-logs/
 
 # Out-of-source builds stay outside the source tree.
 /build/

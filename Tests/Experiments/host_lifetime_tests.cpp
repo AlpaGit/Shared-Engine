@@ -2004,6 +2004,26 @@ struct HostLifetimeTest {
         REQUIRE(content.find("host=unexpected") == std::string::npos);
         REQUIRE(content.find("host=partial") != std::string::npos);
     }
+    static void HostLogResidesInSharedEngineLogsDirectory() {
+        SingleWindowLiveHost host;
+        const auto client_dir = std::filesystem::temp_directory_path() /
+            ("sw_hostlog_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto profiles_dir = client_dir / "missing_profiles";
+        std::error_code ec;
+        REQUIRE(std::filesystem::create_directory(client_dir));
+        int dummy_module = 0;
+        REQUIRE(!host.InitializeHost(&dummy_module, client_dir, profiles_dir, nullptr, nullptr));
+        const auto root_log = client_dir / "single-window-host.log";
+        const auto subdir_log = client_dir / "shared-engine-logs" / "single-window-host.log";
+        REQUIRE(!std::filesystem::exists(root_log, ec));
+        REQUIRE(std::filesystem::exists(subdir_log, ec));
+        std::ifstream in(subdir_log, std::ios::binary);
+        REQUIRE(in.is_open());
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        REQUIRE(text.find("host=init_begin") != std::string::npos);
+        std::filesystem::remove_all(client_dir, ec);
+    }
 };
 }
 
@@ -2036,5 +2056,6 @@ int main() {
     single_window::experiments::host::HostLifetimeTest::ExternalHostObserverAndLaunchQueue();
     single_window::experiments::host::HostLifetimeTest::AnimationWorkersDrainBeforeClientQuit();
     single_window::experiments::host::HostLifetimeTest::PeriodicMaintenanceAndPerfHeartbeat();
+    single_window::experiments::host::HostLifetimeTest::HostLogResidesInSharedEngineLogsDirectory();
     std::cout << "PASS: experiments_host_lifetime\n";
 }

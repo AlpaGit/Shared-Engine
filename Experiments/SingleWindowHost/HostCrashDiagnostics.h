@@ -16,7 +16,7 @@
 
 namespace single_window::experiments::host::diagnostics {
 
-inline constexpr wchar_t kDiagnosticDirectory[] = L"single-window-logs";
+inline constexpr wchar_t kDiagnosticDirectory[] = L"shared-engine-logs";
 inline constexpr wchar_t kSessionLogFormat[] = L"single-window-%lu-%016llx.log";
 inline constexpr wchar_t kCrashLogFormat[] = L"single-window-crash-%lu-%016llx.log";
 inline constexpr wchar_t kCrashDumpFormat[] = L"single-window-crash-%lu-%016llx.dmp";
@@ -124,7 +124,7 @@ void WriteStorageReport(HANDLE log, const LogStorage& usage) noexcept;
 void ScheduleLogArchives(HMODULE module, const wchar_t* directory, HANDLE log) noexcept;
 
 // One-time process initializer used by VersionProxy / host startup.
-// Opens <module_dir>\single-window-logs\ (falling back to %TEMP%\single-window-logs\),
+// Opens <module_dir>\shared-engine-logs\ (falling back to %TEMP%\shared-engine-logs\),
 // writes the diagnostic header, enables local crash reporting + VEH, and schedules archiving.
 SessionDiagnosticsResult StartSessionDiagnostics(HMODULE module) noexcept;
 void WriteSessionDiagnosticLine(const char* message, bool timestamp = true) noexcept;

@@ -107,7 +107,29 @@ bool SingleWindowLiveHost::InitializeHost(
     client_root_ = client_root;
     profiles_root_ = profiles_root;
     pipe_server_ = pipe_server;
-    log_path_ = client_root_ / "single-window-host.log";
+    log_path_.clear();
+#ifdef _WIN32
+    if (!diagnostics::CreateLogDirectory(client_root_.wstring(), diagnostics::kDiagnosticDirectory).empty()) {
+        log_path_ = client_root_ / diagnostics::kDiagnosticDirectory / L"single-window-host.log";
+    } else {
+        wchar_t temporary[MAX_PATH + 1]{};
+        const DWORD length = GetTempPathW(MAX_PATH + 1u, temporary);
+        if (length > 0u && length < MAX_PATH + 1u &&
+            !diagnostics::CreateLogDirectory(temporary, diagnostics::kDiagnosticDirectory).empty()) {
+            log_path_ = std::filesystem::path(temporary) / diagnostics::kDiagnosticDirectory /
+                        L"single-window-host.log";
+        }
+    }
+#else
+    {
+        std::error_code ec;
+        const auto log_dir = client_root_ / "shared-engine-logs";
+        std::filesystem::create_directories(log_dir, ec);
+        if (!ec) {
+            log_path_ = log_dir / "single-window-host.log";
+        }
+    }
+#endif
 
     LogLine(IsNeutral() ? "host=init_begin mode=neutral" : "host=init_begin mode=attached");
 

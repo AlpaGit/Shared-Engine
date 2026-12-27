@@ -24,7 +24,7 @@ Shared Engine réunit jusqu’à **huit comptes DOFUS 3 dans une seule instance 
 - **Widget rapide déplaçable.** Une liste compacte en jeu affiche l’état de combat de chaque personnage et prend en charge l’option native *« Passer la fenêtre au premier plan en combat »* en basculant directement sur le bon onglet au début du tour.
 - **Arrière-plan connecté et isolé.** Les comptes masqués restent connectés, reçoivent leurs événements (carte, combat, interface) et affichent leur état à jour au retour, sans fuite d’entrées clavier ou souris.
 - **Optimisations moteur intégrées.** Arbitrage global du rendu (priorité à l’onglet visible et plafond FPS fenêtre réduite), cadencement des animations 2D (`Animator2D`) en arrière-plan sans bloquer combat ni déplacements, réglage Boehm GC au démarrage, nettoyage borné du cache de sprites UI et arbitrage audio FMOD par compte actif.
-- **Diagnostics strictement locaux.** Les journaux de session et minidumps filtrés restent sur votre machine (`single-window-logs/`) avec archivage compressé automatique ; rien n’est envoyé à l’extérieur.
+- **Diagnostics strictement locaux.** Les journaux de session et minidumps filtrés restent sur votre machine (`shared-engine-logs/`) avec archivage compressé automatique ; rien n’est envoyé à l’extérieur.
 
 ---
 
