@@ -1,0 +1,4447 @@
+{
+  "schema_version": 1,
+  "public": [
+    {
+      "namespace": "Core.Features.Fight.FightStates.State",
+      "name": "FightState",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.Features.Fight.Spells.Buffs",
+      "name": "BuffChange",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.Features.Fight.Spells.Buffs.Querying",
+      "name": "BuffAggregate",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.UILogic.Fight.Buffs.Utils",
+      "name": "BuffUiUtils",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Fight",
+      "name": "TimelineFighterUI",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Tooltips.Utils",
+      "name": "TooltipUtils",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.GameUICore",
+      "name": "UIActionBar",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "HouseMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "InteractiveElementMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "MapFlagMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "MonsterGroupMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "MountMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "NpcMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "PlayerMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "PortalMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "PrismMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "SkillMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "TaxCollectorMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu.ContextMenuFactory",
+      "name": "WorldMenuMaker",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.ContextMenu",
+      "name": "DofusContextualMenuService",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Slots",
+      "name": "StorageSlotGrid",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.UILogic.Components",
+      "name": "MagneticDragWindow",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Manipulators",
+      "name": "ElementDragger",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Manipulators",
+      "name": "ElementResizer",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Hyperlink",
+      "name": "HyperlinkFoldChat",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Components.Hyperlink",
+      "name": "HyperlinkShowQuest",
+      "mode": "mutable",
+      "exclude_fields": [
+        "s_questList"
+      ]
+    },
+    {
+      "namespace": "Core.UILogic.Web.Base",
+      "name": "WebBaseUi",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.UILogic.Web.Shop.ShopNew",
+      "name": "ShopPage",
+      "mode": "mutable_and_readonly_collections"
+    },
+    {
+      "namespace": "Core.Features.Roleplay.World.GridGenerator",
+      "name": "CustomGridGenerator",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "Core.Rendering.Zones",
+      "name": "ZoneTile",
+      "mode": "mutable"
+    },
+    {
+      "namespace": "AleCore.Services",
+      "name": "PostProcessService",
+      "mode": "mutable"
+    }
+  ],
+  "obfuscated": [
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF"
+        ],
+        "fields": [
+          [
+            "S",
+            "Action<EntityStat>",
+            null
+          ],
+          [
+            "IR",
+            "long",
+            null
+          ],
+          [
+            "IR",
+            "Dictionary<StatId, EntityStat>",
+            null
+          ],
+          [
+            "SC",
+            "int",
+            "1"
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "uint",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "double",
+            null
+          ],
+          [
+            "IR",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "CancellationTokenSource",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "GetEnumerator",
+          "get_Item"
+        ],
+        "method_sigs": [
+          [
+            "I|GetEnumerator|Dictionary.ValueCollection.Enumerator<StatId, EntityStat>|()",
+            1
+          ],
+          [
+            "I|ToString|string|()",
+            1
+          ],
+          [
+            "I|get_Item|EntityStat|(StatId)",
+            1
+          ],
+          [
+            "I||$SELF|()",
+            1
+          ],
+          [
+            "I||Dictionary.ValueCollection.Enumerator<StatId, EntityStat>|()",
+            4
+          ],
+          [
+            "I||EntityStat|(StatId)",
+            5
+          ],
+          [
+            "I||UniTask|(CancellationToken)",
+            1
+          ],
+          [
+            "I||bool|()",
+            1
+          ],
+          [
+            "I||bool|(StatId)",
+            5
+          ],
+          [
+            "I||bool|(StatId,$OBF EntityStat)",
+            1
+          ],
+          [
+            "I||int|()",
+            22
+          ],
+          [
+            "I||int|(StatId,$OBF)",
+            1
+          ],
+          [
+            "I||long|()",
+            1
+          ],
+          [
+            "I||string|(bool,bool)",
+            1
+          ],
+          [
+            "I||void|($OBF,bool)",
+            4
+          ],
+          [
+            "I||void|()",
+            5
+          ],
+          [
+            "I||void|(EntityStat)",
+            5
+          ],
+          [
+            "I||void|(uint)",
+            4
+          ],
+          [
+            "S||void|(Action<EntityStat>)",
+            4
+          ]
+        ],
+        "n_fields": 10,
+        "n_methods": 70
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,$OBF)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF $OBF)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF $OBF)",
+            6
+          ],
+          [
+            "S||void|($OBF,$OBF,int,$OBF.sequenceEvent)",
+            3
+          ],
+          [
+            "S||void|($POP_CTX_IFACE,$WORLD_PROVIDER_IFACE,$OBF,$OBF,$OBF)",
+            4
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 21
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,Direction,int,bool)",
+            1
+          ],
+          [
+            "S||$OBF|(IEnumerable<int>,int,int,bool)",
+            4
+          ],
+          [
+            "S||$OBF|(IEnumerable<int>,int,int,bool,bool,sbyte,Direction)",
+            1
+          ],
+          [
+            "S||$OBF|(SpellZoneDescr,Direction)",
+            3
+          ],
+          [
+            "S||$OBF|(SpellZoneDescr,Direction,int,bool)",
+            4
+          ],
+          [
+            "S||$OBF|(SpellZoneShape,int,int,Direction,int,bool,bool,int,int,bool,bool,bool,Direction)",
+            5
+          ],
+          [
+            "S||$OBF|(SpellZoneShape,int,int,int,bool,bool,bool,Direction)",
+            3
+          ],
+          [
+            "S||$OBF|(SpellZoneShape,int,int,int,int)",
+            2
+          ],
+          [
+            "S||$OBF|(string,Direction,int,bool)",
+            2
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            5
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 30
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "IEnumerable<$OBF>",
+          "IEnumerable"
+        ],
+        "fields": [
+          [
+            "S",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "I",
+            "long",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "Dictionary<$OBF, $OBF>",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "GetEnumerator",
+          "get_Item"
+        ],
+        "method_sigs": [
+          [
+            "I|GetEnumerator|IEnumerator<$OBF>|()",
+            1
+          ],
+          [
+            "I|ToString|string|()",
+            1
+          ],
+          [
+            "I|get_Item|$OBF|($OBF)",
+            1
+          ],
+          [
+            "I||$OBF|($OBF)",
+            4
+          ],
+          [
+            "I||$OBF|()",
+            1
+          ],
+          [
+            "I||$SELF|()",
+            3
+          ],
+          [
+            "I||IEnumerator|()",
+            1
+          ],
+          [
+            "I||bool|($OBF)",
+            4
+          ],
+          [
+            "I||bool|($OBF,$OBF $OBF)",
+            4
+          ],
+          [
+            "I||bool|($OBF,bool)",
+            4
+          ],
+          [
+            "I||bool|()",
+            1
+          ],
+          [
+            "I||int|($OBF,int)",
+            3
+          ],
+          [
+            "I||int|()",
+            4
+          ],
+          [
+            "I||long|()",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            5
+          ],
+          [
+            "I||void|($OBF,int,int)",
+            3
+          ],
+          [
+            "I||void|(StringBuilder,bool)",
+            5
+          ],
+          [
+            "I||void|(int)",
+            1
+          ],
+          [
+            "I||void|(long)",
+            1
+          ],
+          [
+            "I||void|(long,int)",
+            3
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 53
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,int,$OBF)",
+            1
+          ],
+          [
+            "S||$OBF|(long,List<$OBF>,bool)",
+            1
+          ],
+          [
+            "S||bool|($OBF)",
+            1
+          ],
+          [
+            "S||bool|(EffectInstanceData,$OBF,$OBF $OBF)",
+            5
+          ],
+          [
+            "S||bool|(IEnumerable<$OBF>,int,$OBF $OBF)",
+            1
+          ],
+          [
+            "S||int|(int,int,MonsterData)",
+            6
+          ],
+          [
+            "S||int|(int,int,int)",
+            2
+          ],
+          [
+            "S||void|($OBF,BreedEnum)",
+            5
+          ],
+          [
+            "S||void|($OBF,int,int,$OBF)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF)",
+            2
+          ]
+        ],
+        "n_fields": 2,
+        "n_methods": 25
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "SR",
+            "Comparison<List<$OBF>>",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||List<List<$OBF>>|(long)",
+            1
+          ],
+          [
+            "S||List<List<$OBF>>|(long,$OBF)",
+            10
+          ],
+          [
+            "S||List<List<$OBF>>|(long,$OBF,Func<$OBF, bool>)",
+            1
+          ],
+          [
+            "S||int|(List<$OBF>,List<$OBF>)",
+            2
+          ],
+          [
+            "S||void|($OBF,$OBF)",
+            3
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 18
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|(SpellScriptGfxSequenceParams,$OBF)",
+            2
+          ],
+          [
+            "S||$OBF|(SpellScriptGfxUsageParams,MapPoint,MapPoint,MapPoint,AnimatedEntity,AnimatedEntity)",
+            1
+          ],
+          [
+            "S||$OBF|(SpellScriptGfxUsageParams,MapPoint,MapPoint,MapPoint,bool,Func<bool>)",
+            2
+          ],
+          [
+            "S||$OBF|(SpellScriptGfxUsageParams,MapPoint,Vector3,Vector3,MapPoint,bool,bool,Func<bool>)",
+            1
+          ],
+          [
+            "S||SerialSequencer|(SpellScriptGfxUsageParams)",
+            1
+          ],
+          [
+            "S||SerialSequencer|(SpellScriptGfxUsageParams,$OBF)",
+            4
+          ],
+          [
+            "S||SerialSequencer|(SpellScriptGfxUsageParams,$OBF,ParallelExecutionEndPolicy)",
+            1
+          ],
+          [
+            "S||SerialSequencer|(SpellScriptGfxUsageParams,MapPoint,MapPoint,MapPoint,AnimatedEntity,AnimatedEntity)",
+            1
+          ],
+          [
+            "S||bool|(SpellScriptGfxUsageParams,$OBF,$OBF SerialSequencer)",
+            2
+          ],
+          [
+            "S||float|(SpellScriptGfxUsageParams,MapPoint,MapPoint)",
+            4
+          ],
+          [
+            "S||void|($POP_CTX_IFACE,$WORLD_PROVIDER_IFACE,$OBF)",
+            1
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 20
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,$OBF,long,int,string,List<AnimatedEntity>)",
+            5
+          ],
+          [
+            "S||List<BoundScriptUsageData>|(List<BoundScriptUsageData>)",
+            2
+          ],
+          [
+            "S||bool|($OBF,List<uint>)",
+            1
+          ],
+          [
+            "S||bool|($OBF,long,long,List<string>)",
+            4
+          ],
+          [
+            "S||bool|(BoundScriptUsageData,int,long,$OBF long)",
+            1
+          ],
+          [
+            "S||bool|(int)",
+            3
+          ],
+          [
+            "S||bool|(int,long,List<string>)",
+            2
+          ],
+          [
+            "S||bool|(long,string)",
+            4
+          ],
+          [
+            "S||bool|(string)",
+            4
+          ],
+          [
+            "S||void|($OBF $SELF.<>c__DisplayClass7_0)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF)",
+            1
+          ]
+        ],
+        "n_fields": 2,
+        "n_methods": 28
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||IReadOnlyList<Color>|(string)",
+            2
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            4
+          ],
+          [
+            "S||void|(List<int>,$OBF MapPoint,$OBF MapPoint)",
+            2
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 8
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$ENTITY_INFOS_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,long)",
+            5
+          ],
+          [
+            "S||void|($ENTITY_INFOS_IFACE)",
+            2
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 7
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$ENTITY_INFOS_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF)",
+            1
+          ],
+          [
+            "S||void|($ENTITY_INFOS_IFACE)",
+            2
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 3
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "S|Update|bool|($OBF,$OBF,$OBF BuffChange)",
+            2
+          ],
+          [
+            "S||$OBF|($OBF)",
+            4
+          ],
+          [
+            "S||$OBF|($OBF,$OBF,ActionId,int,bool)",
+            5
+          ],
+          [
+            "S||$OBF|($OBF.$OBF.$OBF)",
+            2
+          ],
+          [
+            "S||$OBF|(BuffId,int,int,long)",
+            5
+          ],
+          [
+            "S||$OBF|(long,ActionId,$OBF,bool)",
+            2
+          ],
+          [
+            "S||BuffId|($OBF.$OBF.$OBF)",
+            1
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF BuffChange)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF,$OBF)",
+            3
+          ],
+          [
+            "S||void|(EffectInstanceDice,int,int,int)",
+            1
+          ],
+          [
+            "S||void|(RepeatedField<$OBF>,Dictionary<int, $OBF>)",
+            4
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 30
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "SC",
+            "int",
+            "13"
+          ],
+          [
+            "SC",
+            "int",
+            "12"
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "SR",
+            "$SELF.$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||BuffsView|($OBF)",
+            1
+          ],
+          [
+            "S||BuffsView|(Buffs)",
+            1
+          ],
+          [
+            "S||BuffsView|(IReadOnlyList<$OBF>)",
+            1
+          ],
+          [
+            "S||BuffsView|(List<$OBF>)",
+            1
+          ],
+          [
+            "S||Dictionary<long, $OBF>|(BuffsView,int,long)",
+            1
+          ],
+          [
+            "S||EntityCounterInfo|($OBF)",
+            1
+          ],
+          [
+            "S||EntityCounterInfo|(BuffsView,int)",
+            1
+          ],
+          [
+            "S||EntityHaloInfo|(Buffs,$OBF)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|($OBF,$OBF)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|($OBF,int)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|(Buffs,$OBF)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|(Buffs,int)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|(BuffsView,$OBF)",
+            1
+          ],
+          [
+            "S||EntityStateInfo|(BuffsView,int,bool)",
+            1
+          ],
+          [
+            "S||List<$OBF>|($OBF BuffsView)",
+            1
+          ],
+          [
+            "S||List<$OBF>|(Buffs)",
+            1
+          ],
+          [
+            "S||List<EntityHaloInfo>|(Buffs,int,long)",
+            1
+          ],
+          [
+            "S||List<EntityHaloInfo>|(BuffsView,int,long,int)",
+            1
+          ],
+          [
+            "S||bool|($OBF)",
+            4
+          ],
+          [
+            "S||bool|($OBF,$OBF)",
+            2
+          ],
+          [
+            "S||bool|($OBF,int)",
+            2
+          ],
+          [
+            "S||bool|(Buffs)",
+            2
+          ],
+          [
+            "S||bool|(Buffs,$OBF)",
+            2
+          ],
+          [
+            "S||bool|(Buffs,int)",
+            3
+          ],
+          [
+            "S||bool|(Buffs,int,$OBF EntityCounterInfo)",
+            1
+          ],
+          [
+            "S||bool|(Buffs,int,$OBF int)",
+            1
+          ],
+          [
+            "S||bool|(Buffs,int,long)",
+            1
+          ],
+          [
+            "S||bool|(BuffsView)",
+            2
+          ],
+          [
+            "S||bool|(BuffsView,$OBF)",
+            2
+          ],
+          [
+            "S||bool|(BuffsView,int)",
+            2
+          ],
+          [
+            "S||bool|(BuffsView,int,$OBF int)",
+            1
+          ],
+          [
+            "S||bool|(BuffsView,int,long)",
+            1
+          ],
+          [
+            "S||int|($OBF BuffsView)",
+            1
+          ],
+          [
+            "S||int|($OBF)",
+            1
+          ],
+          [
+            "S||int|(Buffs)",
+            2
+          ],
+          [
+            "S||int|(BuffsView)",
+            1
+          ],
+          [
+            "S||int|(long)",
+            4
+          ],
+          [
+            "S||string|(Buffs,bool,bool)",
+            1
+          ],
+          [
+            "S||string|(BuffsView,bool,bool)",
+            1
+          ],
+          [
+            "S||string|(List<$OBF>,bool,bool)",
+            1
+          ],
+          [
+            "S||void|($OBF,$OBF $SELF.<>c__DisplayClass53_0)",
+            1
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF $OBF,$OBF ValueTuple<int, bool>,$OBF $SELF.<>c__DisplayClass30_0)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            5
+          ],
+          [
+            "S||void|(List<$OBF>)",
+            2
+          ]
+        ],
+        "n_fields": 4,
+        "n_methods": 66
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "SR",
+            "$OBF<sbyte>",
+            null
+          ],
+          [
+            "SR",
+            "$OBF<$OBF>",
+            null
+          ],
+          [
+            "SR",
+            "$OBF<int>",
+            null
+          ],
+          [
+            "SR",
+            "$OBF<BuffSpellSourceKey>",
+            null
+          ],
+          [
+            "SR",
+            "$OBF<BuffSpellTeamKey>",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            5
+          ]
+        ],
+        "n_fields": 6,
+        "n_methods": 6
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|(FightState,long)",
+            23
+          ],
+          [
+            "S||bool|(FightState,long)",
+            6
+          ],
+          [
+            "S||void|($OBF)",
+            4
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 33
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||HitContext|($OBF,$OBF,$OBF,$OBF,$OBF,bool)",
+            1
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF,List<$OBF>)",
+            1
+          ],
+          [
+            "S||List<$OBF>|(FightState,$OBF,$OBF,$OBF,List<$OBF>)",
+            2
+          ],
+          [
+            "S||List<List<$OBF>>|(FightState,$OBF,$OBF,bool)",
+            1
+          ],
+          [
+            "S||int|($OBF,$OBF,FightState,$OBF,Direction)",
+            5
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            1
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 11
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|()",
+            3
+          ],
+          [
+            "S||$OBF|(long,$OBF,$OBF,bool,$OBF,bool,bool,long,$OBF)",
+            2
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF)",
+            8
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF)",
+            4
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF,$OBF,bool)",
+            5
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF,bool)",
+            4
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,$OBF)",
+            4
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,int)",
+            5
+          ],
+          [
+            "S||bool|($OBF,HitContext,$OBF,$OBF)",
+            3
+          ],
+          [
+            "S||double|($OBF,int,$OBF,int)",
+            4
+          ],
+          [
+            "S||void|($OBF,$OBF)",
+            1
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF)",
+            12
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF,$OBF)",
+            11
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF,$OBF,$OBF,bool)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF,FightMark)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF,bool,$OBF,bool,int)",
+            2
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF,int)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF,HashSet<long>)",
+            4
+          ],
+          [
+            "S||void|($OBF,$OBF,HitContext)",
+            2
+          ],
+          [
+            "S||void|($OBF,$OBF,List<$OBF>)",
+            8
+          ],
+          [
+            "S||void|($OBF,$OBF,List<$OBF>,FightMark)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF,List<FightMark>)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF,long)",
+            4
+          ],
+          [
+            "S||void|($OBF,$OBF,long,$OBF,bool)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF,long,Dictionary<BuffId, List<int>>,Dictionary<BuffId, List<int>>)",
+            4
+          ],
+          [
+            "S||void|($OBF,$OBF,long,int,long,long,bool)",
+            4
+          ],
+          [
+            "S||void|($OBF,FightMark)",
+            2
+          ],
+          [
+            "S||void|($OBF,int,Dictionary<int, long>,Dictionary<long, HashSet<$OBF>>)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF)",
+            1
+          ],
+          [
+            "S||void|(FightState,$OBF,$OBF)",
+            2
+          ],
+          [
+            "S||void|(FightState,$OBF,$OBF,List<FightMark>)",
+            3
+          ],
+          [
+            "S||void|(FightState,FightMark,bool)",
+            2
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 129
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||bool|($OBF,$OBF)",
+            9
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,$OBF)",
+            4
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,$OBF,$OBF,bool)",
+            6
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,$OBF,bool,bool,bool)",
+            3
+          ],
+          [
+            "S||bool|($OBF,$OBF,$OBF,FightState)",
+            3
+          ],
+          [
+            "S||bool|($OBF,$OBF,List<$OBF>)",
+            5
+          ],
+          [
+            "S||bool|(FightState,$OBF,$OBF,$OBF,bool,bool)",
+            3
+          ],
+          [
+            "S||void|($OBF)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF,List<$OBF>)",
+            2
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 38
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF)",
+            6
+          ],
+          [
+            "S||List<$OBF>|($OBF,$OBF,$OBF,int)",
+            3
+          ],
+          [
+            "S||int|($OBF,$OBF,$OBF,int)",
+            3
+          ],
+          [
+            "S||void|($OBF)",
+            4
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 16
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,$OBF,$OBF,int)",
+            2
+          ],
+          [
+            "S||$OBF|(FightState,$OBF,int,int)",
+            2
+          ],
+          [
+            "S||$OBF|(FightState,long)",
+            1
+          ],
+          [
+            "S||bool|($OBF,$OBF)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF)",
+            5
+          ],
+          [
+            "S||void|(FightState,$OBF)",
+            2
+          ]
+        ],
+        "n_fields": 2,
+        "n_methods": 13
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||SpellStateData|(int)",
+            3
+          ],
+          [
+            "S||void|($OBF,$OBF)",
+            1
+          ]
+        ],
+        "n_fields": 2,
+        "n_methods": 4
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||FighterInfoTooltipInformation|(EntityInfo,bool)",
+            1
+          ],
+          [
+            "S||FighterInfoTooltipInformation|(long,bool)",
+            4
+          ],
+          [
+            "S||bool|()",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$POP_CTX_IFACE,$OBF)",
+            4
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 10
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "IR",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$SELF.$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$SELF.$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "AnimatedEntity",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "EntityInfo",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||$SELF.MovementAreaPreviewResult|(AnimatedEntity,$OBF,EntityInfo)",
+            2
+          ],
+          [
+            "I||UniTaskVoid|()",
+            1
+          ],
+          [
+            "I||bool|(long)",
+            3
+          ],
+          [
+            "I||bool|(long,int)",
+            5
+          ],
+          [
+            "I||long|()",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            40
+          ],
+          [
+            "I||void|()",
+            20
+          ],
+          [
+            "I||void|(EntityStat)",
+            2
+          ],
+          [
+            "I||void|(long)",
+            10
+          ]
+        ],
+        "n_fields": 17,
+        "n_methods": 85
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||bool|(FightMark)",
+            9
+          ],
+          [
+            "S||bool|(FightMark,$OBF List<$OBF>)",
+            5
+          ],
+          [
+            "S||bool|(FightMark,bool)",
+            3
+          ],
+          [
+            "S||bool|(List<FightMark>,$OBF List<$OBF>)",
+            2
+          ],
+          [
+            "S||bool|(List<int>,$OBF List<$OBF>)",
+            3
+          ],
+          [
+            "S||bool|(List<int>,$OBF List<FightMark>)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            3
+          ],
+          [
+            "S||void|(FightMark)",
+            4
+          ],
+          [
+            "S||void|(FightMark,bool,List<$OBF>)",
+            3
+          ],
+          [
+            "S||void|(List<FightMark>)",
+            4
+          ],
+          [
+            "S||void|(List<int>)",
+            5
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 42
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "SC",
+            "int",
+            "-1"
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF,bool)",
+            1
+          ],
+          [
+            "S||$OBF|(FightMark,bool)",
+            1
+          ],
+          [
+            "S||$OBF|(int,int)",
+            2
+          ],
+          [
+            "S||$OBF|(int,long,bool)",
+            4
+          ],
+          [
+            "S||FightMark|($OBF,FightState,int)",
+            1
+          ],
+          [
+            "S||FightMark|(FightMark,FightState,int,long,int)",
+            1
+          ],
+          [
+            "S||HaloShapeData|(int,int)",
+            1
+          ],
+          [
+            "S||int|($OBF)",
+            2
+          ],
+          [
+            "S||string|(int,int)",
+            4
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            4
+          ]
+        ],
+        "n_fields": 2,
+        "n_methods": 21
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF)",
+            2
+          ],
+          [
+            "S||$OBF|($OBF.$OBF.$OBF)",
+            1
+          ],
+          [
+            "S||$OBF|($OBF.$OBF.$OBF.$OBF.$OBF)",
+            1
+          ],
+          [
+            "S||FightMark|($OBF,ActionId)",
+            2
+          ],
+          [
+            "S||List<FightMarkZoneCell>|($OBF)",
+            2
+          ],
+          [
+            "S||int|($OBF)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            4
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 13
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "string",
+            null
+          ],
+          [
+            "IR",
+            "AnimatedEntity",
+            null
+          ],
+          [
+            "IR",
+            "EntityInfo",
+            null
+          ],
+          [
+            "IR",
+            "TooltipBuilderFlags",
+            null
+          ],
+          [
+            "IR",
+            "TooltipLayoutPolicy",
+            null
+          ],
+          [
+            "IR",
+            "Action<TooltipPositioning, TooltipRoot>",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||bool|()",
+            2
+          ],
+          [
+            "S||$SELF|(long,TooltipBuilderFlags,string)",
+            4
+          ],
+          [
+            "S||void|($POP_CTX_IFACE)",
+            3
+          ]
+        ],
+        "n_fields": 7,
+        "n_methods": 10
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$POP_CTX_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||IBaseTooltipBuilder|($OBF,TooltipPositioning,$OBF,Layer)",
+            5
+          ],
+          [
+            "S||IBaseTooltipBuilder|(long,$OBF,TooltipBuilderFlags,string,Layer)",
+            5
+          ],
+          [
+            "S||bool|($OBF,bool)",
+            1
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$POP_CTX_IFACE,$OBF,$OBF,$OBF,$OBF)",
+            5
+          ],
+          [
+            "S||void|(long)",
+            1
+          ],
+          [
+            "S||void|(long,$OBF,TooltipBuilderFlags,string,Layer)",
+            5
+          ],
+          [
+            "S||void|(string)",
+            5
+          ]
+        ],
+        "n_fields": 6,
+        "n_methods": 27
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF)",
+            1
+          ],
+          [
+            "S||$OBF|($OBF,$OBF)",
+            2
+          ],
+          [
+            "S||$OBF|($OBF,$OBF,$OBF)",
+            1
+          ],
+          [
+            "S||$OBF|($OBF.$OBF.$OBF.$OBF.$OBF.$OBF.$OBF.$OBF.$OBF)",
+            1
+          ],
+          [
+            "S||FightReportTeamNames|(RepeatedField<$OBF>)",
+            1
+          ],
+          [
+            "S||List<$OBF>|(RepeatedField<$OBF>,$OBF)",
+            1
+          ],
+          [
+            "S||void|($OBF,EntityInfo)",
+            1
+          ],
+          [
+            "S||void|($OBF,EntityInfo,$OBF.$OBF.$OBF.$OBF.$OBF)",
+            7
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE)",
+            4
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 19
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "IR",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Update|void|(int)",
+            1
+          ],
+          [
+            "I||List<int>|()",
+            7
+          ],
+          [
+            "I||bool|(int)",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            4
+          ],
+          [
+            "I||void|()",
+            3
+          ],
+          [
+            "I||void|(int)",
+            7
+          ],
+          [
+            "S||$OBF|($OBF,$OBF,IInteractiveCellService,$OBF)",
+            1
+          ],
+          [
+            "S||$OBF|($OBF,$OBF,IInteractiveCellService,$OBF,$OBF.$OBF)",
+            4
+          ]
+        ],
+        "n_fields": 10,
+        "n_methods": 30
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "SR",
+            "Dictionary<string, string>",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||string|(List<string>)",
+            1
+          ],
+          [
+            "S||void|(StringBuilder,string,string)",
+            1
+          ],
+          [
+            "S||void|(string,string)",
+            1
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 4
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|(ChatChannel)",
+            4
+          ],
+          [
+            "S||ChatChannel|($OBF)",
+            2
+          ],
+          [
+            "S||void|($OBF)",
+            1
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 7
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$WORLD_PROVIDER_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "SC",
+            "int",
+            "256"
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$SELF.ParsedMapInfo|(StringBuilder,int,int)",
+            2
+          ],
+          [
+            "S||ChatMessage|($OBF)",
+            1
+          ],
+          [
+            "S||IMessage|(ChatMessageRequestAction)",
+            1
+          ],
+          [
+            "S||RepeatedField<$OBF>|(ChatMessageRequestAction)",
+            2
+          ],
+          [
+            "S||string|(ChatMessageRequestAction)",
+            1
+          ],
+          [
+            "S||string|(EntityStat)",
+            1
+          ],
+          [
+            "S||void|($OBF StringBuilder)",
+            19
+          ],
+          [
+            "S||void|($OBF,$OBF StringBuilder)",
+            12
+          ],
+          [
+            "S||void|($WORLD_PROVIDER_IFACE,$OBF,$OBF,$OBF)",
+            5
+          ],
+          [
+            "S||void|(EntityInfo,$OBF StringBuilder)",
+            5
+          ],
+          [
+            "S||void|(string,$OBF StringBuilder,ReadOnlySpan<char>)",
+            4
+          ],
+          [
+            "S||void|(string,$OBF StringBuilder,StringBuilder)",
+            4
+          ],
+          [
+            "S||void|(string,StringBuilder)",
+            3
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 60
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "SC",
+            "int",
+            "10231"
+          ],
+          [
+            "SC",
+            "int",
+            "207"
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||$OBF|($OBF)",
+            1
+          ],
+          [
+            "S||$OBF|($OBF.$OBF.$OBF)",
+            1
+          ],
+          [
+            "S||$SELF.InfoMetadata|($OBF)",
+            1
+          ],
+          [
+            "S||ChatChannel|($OBF)",
+            2
+          ],
+          [
+            "S||ChatMessage|($OBF)",
+            8
+          ],
+          [
+            "S||ChatMessage|($OBF,string)",
+            1
+          ],
+          [
+            "S||InfoMessageData|($OBF,int)",
+            5
+          ],
+          [
+            "S||bool|(ChatChannel,$OBF $OBF)",
+            1
+          ],
+          [
+            "S||string|(string,RepeatedField<$OBF>)",
+            1
+          ],
+          [
+            "S||string|(string,string,bool)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF,$OBF)",
+            1
+          ],
+          [
+            "S||void|(ChatMessage,RepeatedField<$OBF>)",
+            5
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 32
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "IDataCenter",
+          "$OBF",
+          "IDragData"
+        ],
+        "fields": [
+          [
+            "SC",
+            "int",
+            "0"
+          ],
+          [
+            "IR",
+            "SpellData",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "long",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "List<$OBF>",
+            null
+          ],
+          [
+            "I",
+            "List<$OBF>",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "uint",
+            null
+          ],
+          [
+            "I",
+            "uint",
+            null
+          ],
+          [
+            "SR",
+            "Dictionary<long, $SELF>",
+            null
+          ],
+          [
+            "SR",
+            "Dictionary<long, Dictionary<int, $SELF>>",
+            null
+          ],
+          [
+            "S",
+            "$SELF",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "AddressableEntry",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "DragOwner",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Clone",
+          "get_dragOwner",
+          "set_dragOwner"
+        ],
+        "method_sigs": [
+          [
+            "I|Clone|IDragData|()",
+            1
+          ],
+          [
+            "I|ToString|string|()",
+            1
+          ],
+          [
+            "I|get_dragOwner|DragOwner|()",
+            1
+          ],
+          [
+            "I|set_dragOwner|void|(DragOwner)",
+            1
+          ],
+          [
+            "I||$OBF|()",
+            3
+          ],
+          [
+            "I||$OBF|(ActionId,bool)",
+            4
+          ],
+          [
+            "I||$OBF|(int,bool)",
+            3
+          ],
+          [
+            "I||$SELF|()",
+            4
+          ],
+          [
+            "I||AddressableEntry|()",
+            5
+          ],
+          [
+            "I||List<$OBF>|(ReadOnlyCollection<$OBF>,bool)",
+            3
+          ],
+          [
+            "I||ReadOnlyCollection<$OBF>|()",
+            4
+          ],
+          [
+            "I||SpellData|()",
+            1
+          ],
+          [
+            "I||bool|($SELF)",
+            5
+          ],
+          [
+            "I||bool|()",
+            20
+          ],
+          [
+            "I||bool|(bool)",
+            6
+          ],
+          [
+            "I||int|()",
+            28
+          ],
+          [
+            "I||long|()",
+            1
+          ],
+          [
+            "I||string|()",
+            5
+          ],
+          [
+            "I||uint|()",
+            2
+          ],
+          [
+            "I||void|($OBF)",
+            6
+          ],
+          [
+            "I||void|()",
+            13
+          ],
+          [
+            "I||void|(ISlotWrapperHolder)",
+            2
+          ],
+          [
+            "I||void|(bool)",
+            5
+          ],
+          [
+            "I||void|(int)",
+            4
+          ],
+          [
+            "I||void|(long)",
+            1
+          ],
+          [
+            "I||void|(string)",
+            1
+          ],
+          [
+            "I||void|(uint)",
+            1
+          ],
+          [
+            "S||$SELF|($OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,long)",
+            4
+          ],
+          [
+            "S||$SELF|($OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,int,long,Nullable<int>,bool,Nullable<bool>,Nullable<bool>,$OBF)",
+            5
+          ],
+          [
+            "S||$SELF|(bool,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,$OBF,int,long,Nullable<int>,bool,Nullable<bool>,Nullable<bool>,$OBF)",
+            2
+          ],
+          [
+            "S||$SELF|(int,long)",
+            5
+          ],
+          [
+            "S||SpellData|(SpellData)",
+            5
+          ],
+          [
+            "S||void|($OBF,$OBF)",
+            4
+          ],
+          [
+            "S||void|()",
+            6
+          ],
+          [
+            "S||void|(ReadOnlyCollection<$OBF>,List<$OBF>)",
+            1
+          ],
+          [
+            "S||void|(int,long,$SELF)",
+            5
+          ],
+          [
+            "S||void|(long)",
+            5
+          ]
+        ],
+        "n_fields": 35,
+        "n_methods": 177
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF",
+          "$BASE_SERVICE_IFACE"
+        ],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$ENTITY_INFOS_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||$OBF|($OBF,MapPoint,MapPoint,bool,bool,bool)",
+            1
+          ],
+          [
+            "I||UniTask<int>|(long,long,bool)",
+            1
+          ],
+          [
+            "I||UniTask|()",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            8
+          ],
+          [
+            "I||void|()",
+            4
+          ],
+          [
+            "I||void|(long,Action<List<Edge>, bool>,bool)",
+            1
+          ],
+          [
+            "S||$OBF|()",
+            1
+          ],
+          [
+            "S||void|($OBF)",
+            1
+          ]
+        ],
+        "n_fields": 8,
+        "n_methods": 19
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$BASE_VIEW_CLASS",
+          "$OBF",
+          "$RESETTABLE_IFACE",
+          "$BASE_SERVICE_IFACE"
+        ],
+        "fields": [
+          [
+            "IR",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "SC",
+            "string",
+            "\"ForbiddenCursorParent\""
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||UniTask|()",
+            1
+          ],
+          [
+            "I||bool|($OBF)",
+            8
+          ],
+          [
+            "I||bool|(int)",
+            12
+          ],
+          [
+            "I||void|($OBF)",
+            13
+          ],
+          [
+            "I||void|()",
+            7
+          ],
+          [
+            "I||void|(bool)",
+            3
+          ],
+          [
+            "I||void|(bool,int,bool)",
+            3
+          ],
+          [
+            "I||void|(int,bool)",
+            3
+          ],
+          [
+            "I||void|(int,int,bool,int)",
+            1
+          ]
+        ],
+        "n_fields": 23,
+        "n_methods": 52
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "SR",
+            "$SELF",
+            null
+          ],
+          [
+            "S",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "S",
+            "$SELF",
+            null
+          ],
+          [
+            "S",
+            "bool",
+            null
+          ],
+          [
+            "S",
+            "List<listener<$OBF>>",
+            null
+          ],
+          [
+            "IR",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "string",
+            null
+          ],
+          [
+            "IR",
+            "$SELF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I|ToString|string|()",
+            1
+          ],
+          [
+            "I||$SELF|()",
+            1
+          ],
+          [
+            "I||bool|($SELF)",
+            3
+          ],
+          [
+            "I||bool|()",
+            1
+          ],
+          [
+            "I||string|()",
+            1
+          ],
+          [
+            "S||$SELF|()",
+            1
+          ],
+          [
+            "S||void|($SELF)",
+            1
+          ],
+          [
+            "S||void|(listener<$OBF>)",
+            7
+          ]
+        ],
+        "n_fields": 22,
+        "n_methods": 18
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF"
+        ],
+        "fields": [
+          [
+            "IR",
+            "int",
+            null
+          ],
+          [
+            "IR",
+            "ProjectileStrata",
+            null
+          ],
+          [
+            "S",
+            "AnimatedEntity",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||void|()",
+            5
+          ]
+        ],
+        "n_fields": 4,
+        "n_methods": 6
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||List<$OBF>|(RepeatedField<$OBF>,long)",
+            1
+          ],
+          [
+            "S||ShortcutProperties|($OBF)",
+            3
+          ],
+          [
+            "S||int|(RepeatedField<$OBF>)",
+            5
+          ],
+          [
+            "S||void|($OBF)",
+            1
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 10
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF"
+        ],
+        "fields": [
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "S",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "I||string|()",
+            1
+          ],
+          [
+            "I||void|($OBF,short)",
+            3
+          ],
+          [
+            "I||void|(string)",
+            1
+          ],
+          [
+            "S||void|($OBF)",
+            4
+          ]
+        ],
+        "n_fields": 3,
+        "n_methods": 11
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "VisualElement",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||bool|(VisualElement)",
+            1
+          ],
+          [
+            "S||void|()",
+            2
+          ],
+          [
+            "S||void|(VisualElement)",
+            1
+          ]
+        ],
+        "n_fields": 1,
+        "n_methods": 4
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$ZONE_RENDERER_IFACE"
+        ],
+        "fields": [
+          [
+            "SR",
+            "List<ZoneTile>",
+            null
+          ],
+          [
+            "IR",
+            "Dictionary<int, ZoneTile>",
+            null
+          ],
+          [
+            "I",
+            "Dictionary<int, MapPoint>",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "List<int>",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Remove",
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Remove|void|(List<int>)",
+            1
+          ],
+          [
+            "I|Update|void|(List<int>)",
+            1
+          ],
+          [
+            "I||ZoneTile|()",
+            2
+          ],
+          [
+            "I||void|()",
+            1
+          ],
+          [
+            "I||void|(List<int>,$OBF)",
+            1
+          ],
+          [
+            "I||void|(List<int>,Color)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile,int,Color,List<int>)",
+            1
+          ]
+        ],
+        "n_fields": 11,
+        "n_methods": 11
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$ZONE_RENDERER_IFACE"
+        ],
+        "fields": [
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "S",
+            "Dictionary<int, FurnitureZoneTile>",
+            null
+          ],
+          [
+            "S",
+            "Dictionary<int, int>",
+            null
+          ],
+          [
+            "I",
+            "Dictionary<int, $OBF>",
+            null
+          ],
+          [
+            "I",
+            "Dictionary<int, FurnitureZoneTile>",
+            null
+          ],
+          [
+            "I",
+            "List<int>",
+            null
+          ],
+          [
+            "I",
+            "Color",
+            null
+          ],
+          [
+            "I",
+            "Dictionary<int, MapPoint>",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Remove",
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Remove|void|(List<int>)",
+            1
+          ],
+          [
+            "I|Update|void|(List<int>)",
+            1
+          ],
+          [
+            "I||$OBF|(int,FurnitureZoneTile,IReadOnlyList<int>)",
+            3
+          ],
+          [
+            "I||FurnitureZoneTile|()",
+            5
+          ],
+          [
+            "I||void|()",
+            1
+          ],
+          [
+            "I||void|(List<int>,$OBF)",
+            1
+          ],
+          [
+            "I||void|(List<int>,Color)",
+            1
+          ],
+          [
+            "S||float|(float,float)",
+            3
+          ],
+          [
+            "S||float|(float,float,float,float,float)",
+            3
+          ],
+          [
+            "S||void|(FurnitureZoneTile)",
+            2
+          ]
+        ],
+        "n_fields": 13,
+        "n_methods": 23
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF",
+          "$ZONE_RENDERER_IFACE"
+        ],
+        "fields": [
+          [
+            "SR",
+            "List<ZoneTile>",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "Dictionary<int, ZoneTile>",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Remove",
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Remove|void|(List<int>)",
+            1
+          ],
+          [
+            "I|Update|void|(List<int>)",
+            1
+          ],
+          [
+            "I||ZoneTile|()",
+            1
+          ],
+          [
+            "I||bool|($OBF)",
+            4
+          ],
+          [
+            "I||string|(int)",
+            1
+          ],
+          [
+            "I||void|()",
+            1
+          ],
+          [
+            "I||void|(List<int>,$OBF)",
+            1
+          ],
+          [
+            "I||void|(List<int>,Color)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile,int,$OBF)",
+            3
+          ]
+        ],
+        "n_fields": 8,
+        "n_methods": 17
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF"
+        ],
+        "fields": [
+          [
+            "SR",
+            "List<ZoneTile>",
+            null
+          ],
+          [
+            "SC",
+            "string",
+            "\"MarkTile\""
+          ],
+          [
+            "I",
+            "FightMark",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Update|void|(List<int>)",
+            1
+          ],
+          [
+            "I||ZoneTile|()",
+            1
+          ],
+          [
+            "I||bool|(bool)",
+            5
+          ],
+          [
+            "I||string|()",
+            1
+          ],
+          [
+            "I||void|()",
+            1
+          ],
+          [
+            "I||void|(FightMark)",
+            1
+          ],
+          [
+            "I||void|(List<int>,Color)",
+            3
+          ],
+          [
+            "I||void|(ZoneTile)",
+            1
+          ],
+          [
+            "I||void|(bool)",
+            5
+          ],
+          [
+            "I||void|(float)",
+            2
+          ],
+          [
+            "I||void|(int)",
+            4
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 27
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF",
+          "$ZONE_RENDERER_IFACE"
+        ],
+        "fields": [
+          [
+            "SR",
+            "List<ZoneTile>",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "IInteractiveCellService",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "IR",
+            "Dictionary<int, ZoneTile>",
+            null
+          ],
+          [
+            "I",
+            "$SELF.$OBF",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Remove",
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I|Remove|void|(List<int>)",
+            1
+          ],
+          [
+            "I|Update|void|(List<int>)",
+            1
+          ],
+          [
+            "I||$OBF|()",
+            1
+          ],
+          [
+            "I||$OBF|(int,int,int,ZoneTile)",
+            2
+          ],
+          [
+            "I||List<int>|(List<int>,$OBF)",
+            8
+          ],
+          [
+            "I||ZoneTile|()",
+            4
+          ],
+          [
+            "I||string|(int)",
+            1
+          ],
+          [
+            "I||void|()",
+            1
+          ],
+          [
+            "I||void|(List<int>,$OBF)",
+            1
+          ],
+          [
+            "I||void|(List<int>,Color)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile)",
+            4
+          ],
+          [
+            "I||void|(ZoneTile,int)",
+            1
+          ],
+          [
+            "I||void|(ZoneTile,int,$OBF,$OBF,string)",
+            4
+          ],
+          [
+            "S||$OBF|(Direction)",
+            4
+          ],
+          [
+            "S||$OBF|(Direction,Direction,ZoneTile)",
+            3
+          ]
+        ],
+        "n_fields": 7,
+        "n_methods": 39
+      }
+    },
+    {
+      "mode": "mutable_and_readonly_collections",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF"
+        ],
+        "fields": [
+          [
+            "SR",
+            "Dictionary<long, bool>",
+            null
+          ],
+          [
+            "S",
+            "long",
+            null
+          ],
+          [
+            "SC",
+            "uint",
+            "3"
+          ],
+          [
+            "SC",
+            "uint",
+            "15"
+          ],
+          [
+            "SR",
+            "Color",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "uint",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "float",
+            null
+          ],
+          [
+            "I",
+            "float",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "int",
+            null
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Remove"
+        ],
+        "method_sigs": [
+          [
+            "I|Remove|void|()",
+            1
+          ],
+          [
+            "I||$OBF|()",
+            1
+          ],
+          [
+            "I||MapPoint|()",
+            1
+          ],
+          [
+            "I||bool|($OBF.$OBF)",
+            2
+          ],
+          [
+            "I||bool|($OBF.$OBF,string)",
+            2
+          ],
+          [
+            "I||bool|()",
+            2
+          ],
+          [
+            "I||void|($OBF.$OBF)",
+            1
+          ],
+          [
+            "I||void|()",
+            3
+          ]
+        ],
+        "n_fields": 14,
+        "n_methods": 15
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF",
+          "$BASE_SERVICE_IFACE",
+          "$DISPOSABLE_IFACE"
+        ],
+        "fields": [
+          [
+            "S",
+            "bool",
+            null
+          ],
+          [
+            "IR",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "CancellationTokenSource",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Reset"
+        ],
+        "method_sigs": [
+          [
+            "I|Reset|void|()",
+            1
+          ],
+          [
+            "I||UniTaskVoid|()",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            12
+          ],
+          [
+            "I||void|()",
+            8
+          ],
+          [
+            "I||void|(int)",
+            1
+          ],
+          [
+            "I||void|(string)",
+            1
+          ],
+          [
+            "S||bool|()",
+            1
+          ],
+          [
+            "S||string|(Nullable<BuildTypeEnum>)",
+            5
+          ],
+          [
+            "S||void|()",
+            1
+          ],
+          [
+            "S||void|(Sprite)",
+            4
+          ],
+          [
+            "S||void|(bool)",
+            1
+          ]
+        ],
+        "n_fields": 7,
+        "n_methods": 37
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [
+          "$OBF",
+          "$BASE_SERVICE_IFACE"
+        ],
+        "fields": [
+          [
+            "I",
+            "$EVENT_BUS_IFACE",
+            null
+          ],
+          [
+            "I",
+            "$OBF",
+            null
+          ],
+          [
+            "I",
+            "long",
+            null
+          ],
+          [
+            "I",
+            "float",
+            null
+          ],
+          [
+            "I",
+            "long",
+            null
+          ],
+          [
+            "S",
+            "float",
+            null
+          ],
+          [
+            "SC",
+            "int",
+            "604800000"
+          ],
+          [
+            "SC",
+            "int",
+            "86400000"
+          ],
+          [
+            "SC",
+            "int",
+            "60000"
+          ],
+          [
+            "I",
+            "bool",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "I",
+            "string",
+            null
+          ],
+          [
+            "S",
+            "int",
+            null
+          ],
+          [
+            "S",
+            "float",
+            null
+          ],
+          [
+            "SR",
+            "CultureInfo",
+            null
+          ],
+          [
+            "SC",
+            "DateTimeStyles",
+            "80"
+          ],
+          [
+            "SR",
+            "DateTime",
+            null
+          ]
+        ],
+        "pub_methods": [
+          "Update"
+        ],
+        "method_sigs": [
+          [
+            "I||DateTime|(double,bool)",
+            1
+          ],
+          [
+            "I||double|(DateTime,bool)",
+            1
+          ],
+          [
+            "I||float|()",
+            1
+          ],
+          [
+            "I||long|()",
+            2
+          ],
+          [
+            "I||long|(DateTime)",
+            1
+          ],
+          [
+            "I||long|(int)",
+            1
+          ],
+          [
+            "I||long|(long)",
+            1
+          ],
+          [
+            "I||long|(string,string,bool)",
+            1
+          ],
+          [
+            "I||string[]|(double)",
+            1
+          ],
+          [
+            "I||string|(double)",
+            1
+          ],
+          [
+            "I||string|(double,bool)",
+            2
+          ],
+          [
+            "I||string|(double,bool,bool)",
+            2
+          ],
+          [
+            "I||string|(long,bool,bool)",
+            1
+          ],
+          [
+            "I||void|($OBF)",
+            4
+          ],
+          [
+            "I||void|()",
+            6
+          ],
+          [
+            "S|Update|UniTaskVoid|()",
+            1
+          ],
+          [
+            "S||float|()",
+            2
+          ],
+          [
+            "S||int|()",
+            1
+          ],
+          [
+            "S||void|(float)",
+            2
+          ],
+          [
+            "S||void|(int)",
+            1
+          ]
+        ],
+        "n_fields": 27,
+        "n_methods": 35
+      }
+    },
+    {
+      "mode": "mutable",
+      "sig": {
+        "kind": "class",
+        "parents": [],
+        "fields": [
+          [
+            "S",
+            "Func<bool>",
+            null
+          ],
+          [
+            "S",
+            "Func<bool>",
+            null
+          ],
+          [
+            "S",
+            "Func<bool>",
+            null
+          ],
+          [
+            "S",
+            "$SELF.PlaySoundDelegate",
+            null
+          ],
+          [
+            "S",
+            "Action<int>",
+            null
+          ]
+        ],
+        "pub_methods": [],
+        "method_sigs": [
+          [
+            "S||bool|()",
+            3
+          ]
+        ],
+        "n_fields": 5,
+        "n_methods": 3
+      }
+    }
+  ]
+}
