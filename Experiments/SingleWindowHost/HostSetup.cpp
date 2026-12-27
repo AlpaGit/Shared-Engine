@@ -210,8 +210,7 @@ bool SingleWindowLiveHost::InitializeHost(
         return false;
     }
 
-    // Neutralize managed Sentry before Unity's BeforeSceneLoad phase and hide
-    // version.dll from client FileCheck calls before network messages arrive.
+    // Neutralize managed Sentry before Unity's BeforeSceneLoad phase.
     const auto sentry_res =
         adapters::lifecycle::dofus::NeutralizeManagedSentry(game_assembly_module_);
     const std::string sentry_line =
@@ -222,14 +221,6 @@ bool SingleWindowLiveHost::InitializeHost(
     LogLine(sentry_line);
 #ifdef _WIN32
     diagnostics::WriteSessionDiagnosticLine(sentry_line.c_str());
-#endif
-
-    const bool file_check_ok = file_check_guard_.Install(game_assembly_module_);
-    const std::string file_check_line =
-        std::string("file_check=") + (file_check_ok ? "installed" : "unavailable");
-    LogLine(file_check_line);
-#ifdef _WIN32
-    diagnostics::WriteSessionDiagnosticLine(file_check_line.c_str());
 #endif
 
     LogLine("host=ready version=" + std::string(profile.ClientVersion()) +

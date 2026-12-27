@@ -310,8 +310,7 @@ if(BUILD_TESTING)
         single_window_adapter_sessions_dofus
     )
 
-    # Client safety guards: FileCheck version.dll hiding, managed Sentry neutralization,
-    # and out-of-process crash helper blocking via CreateProcessW.
+    # Client safety guards: managed Sentry neutralization and out-of-process crash helper blocking.
     single_window_add_cxx_test(
         adapters_client_safety_guards
         Tests/Adapters/client_safety_guards_tests.cpp

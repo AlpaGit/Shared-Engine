@@ -920,10 +920,6 @@ void SingleWindowLiveHost::CompleteShutdownAfterClientQuit() {
     if (lifecycle_backend_ && lifecycle_backend_->AreHooksInstalled()) {
         lifecycle_backend_->UninstallHooks();
     }
-    LogLine("safety_guards file_check_installed=" +
-            std::string(file_check_guard_.IsInstalled() ? "1" : "0") +
-            " file_check_suppressed=" + std::to_string(file_check_guard_.SuppressedCount()));
-    file_check_guard_.Uninstall();
     LogLine("perf_compositor_update visible_ns=" + std::to_string(perf_.visible_update_ns) +
             " visible_calls=" + std::to_string(perf_.visible_update_calls) +
             " hidden_ns=" + std::to_string(perf_.hidden_update_ns) +

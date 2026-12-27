@@ -337,7 +337,6 @@ private:
     bootstrap::presentation::ISessionCloseTrigger* close_trigger_ = nullptr;
 
     adapters::compatibility::dofus::ProfileLoader profile_loader_{};
-    adapters::lifecycle::dofus::FileCheckGuard file_check_guard_{};
     std::unique_ptr<adapters::lifecycle::dofus::Il2CppLifecycleBackend> lifecycle_backend_{};
     std::unique_ptr<adapters::sessions::dofus::Il2CppSessionBackend> session_backend_{};
     std::unique_ptr<adapters::presentation::unity::UnityViewProjectionBackend> projection_backend_{};

@@ -207,66 +207,12 @@ bool ReadPeImageBounds(HMODULE mod, std::uintptr_t& out_base, std::size_t& out_s
     }
 }
 
-bool ReadPointerInImageBounds(
-    const void* slot,
-    std::uintptr_t image_base,
-    std::size_t image_size,
-    void*& out_target) noexcept {
-    out_target = nullptr;
-    if (slot == nullptr) {
-        return false;
-    }
-    __try {
-        void* raw = nullptr;
-        std::memcpy(&raw, slot, sizeof(raw));
-        const auto addr = reinterpret_cast<std::uintptr_t>(raw);
-        if (addr == 0u) {
-            return false;
-        }
-        if (image_base != 0u && image_size != 0u) {
-            if (addr < image_base || addr >= image_base + image_size) {
-                return false;
-            }
-        }
-        out_target = raw;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 void IgnoreSentryVoid0(const void*) noexcept {}
 void IgnoreSentryVoid1(void*, const void*) noexcept {}
 void IgnoreSentryVoid2(void*, void*, const void*) noexcept {}
 bool IgnoreSentryBool2(void*, void*, const void*) noexcept { return false; }
 
 std::atomic<bool> g_sentry_neutralized_once{false};
-
-// FileCheck detour runtime state (lock-free read on every File.Exists call).
-std::atomic<void*> g_file_exists_trampoline{nullptr};
-std::atomic<Il2CppStringCharsFn> g_file_check_string_chars{nullptr};
-std::atomic<Il2CppStringLengthFn> g_file_check_string_length{nullptr};
-std::atomic<std::uint64_t> g_file_check_suppressed{0u};
-std::atomic<FileCheckGuard*> g_active_file_check_guard{nullptr};
-
-bool DetourFileExists(void* managed_path, const void* method_info) noexcept {
-    void* original = g_file_exists_trampoline.load(std::memory_order_acquire);
-    if (original == nullptr) {
-        return false;
-    }
-    const auto chars_fn = g_file_check_string_chars.load(std::memory_order_acquire);
-    const auto len_fn = g_file_check_string_length.load(std::memory_order_acquire);
-    if (managed_path != nullptr && chars_fn != nullptr && len_fn != nullptr) {
-        const auto length = len_fn(managed_path);
-        const auto* characters = chars_fn(managed_path);
-        if (length > 0 && characters != nullptr &&
-            IsHiddenProxyFilename({characters, static_cast<std::size_t>(length)})) {
-            g_file_check_suppressed.fetch_add(1u, std::memory_order_relaxed);
-            return false;
-        }
-    }
-    return reinterpret_cast<bool (*)(void*, const void*)>(original)(managed_path, method_info);
-}
 
 // CreateProcessW detour runtime state.
 using CreateProcessWFn = BOOL(WINAPI*)(
@@ -331,31 +277,6 @@ BOOL WINAPI DetourCreateProcessW(
 #endif  // _WIN32
 
 }  // namespace
-
-bool IsHiddenProxyFilename(std::wstring_view path) noexcept {
-    constexpr std::wstring_view kExpected = L"version.dll";
-    return EqualsAsciiIgnoreCase(ExtractNormalizedFilename(path), kExpected);
-}
-
-bool EvaluateFileCheckExists(
-    void* managed_path,
-    const void* original_fn,
-    const void* method_info,
-    Il2CppStringCharsFn string_chars,
-    Il2CppStringLengthFn string_length) noexcept {
-    if (managed_path != nullptr && string_chars != nullptr && string_length != nullptr) {
-        const auto length = string_length(managed_path);
-        const auto* characters = string_chars(managed_path);
-        if (length > 0 && characters != nullptr &&
-            IsHiddenProxyFilename({characters, static_cast<std::size_t>(length)})) {
-            return false;
-        }
-    }
-    if (original_fn == nullptr) {
-        return false;
-    }
-    return reinterpret_cast<bool (*)(void*, const void*)>(original_fn)(managed_path, method_info);
-}
 
 bool ShouldBlockCrashHelperProcess(
     const wchar_t* application_name,
@@ -556,121 +477,6 @@ SentryNeutralizationResult NeutralizeManagedSentry(void* game_assembly_module) n
     (void)game_assembly_module;
     result.status = SentryNeutralizationStatus::ApiUnavailable;
     return result;
-#endif
-}
-
-FileCheckGuard::~FileCheckGuard() {
-    Uninstall();
-}
-
-bool FileCheckGuard::Install(void* game_assembly_module) noexcept {
-    if (installed_) {
-        return true;
-    }
-#if defined(_WIN32) && defined(_M_X64)
-    auto* mod = static_cast<HMODULE>(game_assembly_module);
-    if (mod == nullptr) {
-        return false;
-    }
-    std::uintptr_t image_base = 0u;
-    std::size_t image_size = 0u;
-    if (!ReadPeImageBounds(mod, image_base, image_size)) {
-        return false;
-    }
-
-    void* (*domain_get)() = nullptr;
-    const void** (*domain_get_assemblies)(const void*, std::size_t*) = nullptr;
-    const void* (*assembly_get_image)(const void*) = nullptr;
-    void* (*class_from_name)(const void*, const char*, const char*) = nullptr;
-    const void* (*get_method_by_name)(void*, const char*, int) = nullptr;
-    Il2CppStringCharsFn string_chars = nullptr;
-    Il2CppStringLengthFn string_length = nullptr;
-
-    if (!ResolveExport(mod, "il2cpp_domain_get", domain_get) ||
-        !ResolveExport(mod, "il2cpp_domain_get_assemblies", domain_get_assemblies) ||
-        !ResolveExport(mod, "il2cpp_assembly_get_image", assembly_get_image) ||
-        !ResolveExport(mod, "il2cpp_class_from_name", class_from_name) ||
-        !ResolveExport(mod, "il2cpp_class_get_method_from_name", get_method_by_name) ||
-        !ResolveExport(mod, "il2cpp_string_chars", string_chars) ||
-        !ResolveExport(mod, "il2cpp_string_length", string_length)) {
-        return false;
-    }
-
-    void* domain = domain_get();
-    std::size_t assembly_count = 0u;
-    const void** assemblies = domain != nullptr ? domain_get_assemblies(domain, &assembly_count) : nullptr;
-    if (assemblies == nullptr || assembly_count == 0u) {
-        return false;
-    }
-
-    void* file_class = nullptr;
-    for (std::size_t i = 0u; i < assembly_count; ++i) {
-        const void* image = assembly_get_image(assemblies[i]);
-        if (image != nullptr) {
-            if (void* klass = class_from_name(image, "System.IO", "File")) {
-                file_class = klass;
-                break;
-            }
-        }
-    }
-    if (file_class == nullptr) {
-        return false;
-    }
-
-    const void* exists_method = get_method_by_name(file_class, "Exists", 1);
-    void* target_fn = nullptr;
-    if (!ReadPointerInImageBounds(exists_method, image_base, image_size, target_fn)) {
-        return false;
-    }
-
-    FileCheckGuard* expected = nullptr;
-    if (!g_active_file_check_guard.compare_exchange_strong(expected, this, std::memory_order_acq_rel)) {
-        return false;
-    }
-
-    g_file_check_string_chars.store(string_chars, std::memory_order_release);
-    g_file_check_string_length.store(string_length, std::memory_order_release);
-    g_file_check_suppressed.store(0u, std::memory_order_release);
-
-    if (detour_.Install(
-            target_fn,
-            reinterpret_cast<void*>(&DetourFileExists),
-            &g_file_exists_trampoline) != DetourStatus::Installed ||
-        detour_.Trampoline() == nullptr) {
-        g_file_exists_trampoline.store(nullptr, std::memory_order_release);
-        g_file_check_string_chars.store(nullptr, std::memory_order_release);
-        g_file_check_string_length.store(nullptr, std::memory_order_release);
-        g_active_file_check_guard.store(nullptr, std::memory_order_release);
-        return false;
-    }
-
-    installed_ = true;
-    return true;
-#else
-    (void)game_assembly_module;
-    return false;
-#endif
-}
-
-void FileCheckGuard::Uninstall() noexcept {
-    if (!installed_) {
-        return;
-    }
-#if defined(_WIN32) && defined(_M_X64)
-    detour_.Uninstall();
-    g_file_exists_trampoline.store(nullptr, std::memory_order_release);
-    g_file_check_string_chars.store(nullptr, std::memory_order_release);
-    g_file_check_string_length.store(nullptr, std::memory_order_release);
-    g_active_file_check_guard.store(nullptr, std::memory_order_release);
-#endif
-    installed_ = false;
-}
-
-std::uint64_t FileCheckGuard::SuppressedCount() const noexcept {
-#ifdef _WIN32
-    return g_file_check_suppressed.load(std::memory_order_relaxed);
-#else
-    return 0u;
 #endif
 }
 

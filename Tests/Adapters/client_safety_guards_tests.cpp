@@ -27,26 +27,6 @@ namespace {
         }                                                                 \
     } while (false)
 
-unsigned g_original_calls = 0u;
-bool g_original_result = true;
-void* g_last_path = nullptr;
-const void* g_last_method = nullptr;
-
-bool FakeOriginalFileExists(void* path, const void* method) {
-    ++g_original_calls;
-    g_last_path = path;
-    g_last_method = method;
-    return g_original_result;
-}
-
-const wchar_t* FakeStringChars(void* path) {
-    return static_cast<std::wstring*>(path)->data();
-}
-
-std::int32_t FakeStringLength(void* path) {
-    return static_cast<std::int32_t>(static_cast<std::wstring*>(path)->size());
-}
-
 void FakeOriginalTarget() noexcept {}
 void FakeReplacementTarget() noexcept {}
 
@@ -54,93 +34,6 @@ std::atomic<unsigned> g_first_blocked_callbacks{0u};
 
 void OnFirstBlockedCallback() noexcept {
     g_first_blocked_callbacks.fetch_add(1u, std::memory_order_relaxed);
-}
-
-void TestFileCheckVersionDllHiding() {
-    using single_window::adapters::lifecycle::dofus::EvaluateFileCheckExists;
-    const auto* original = reinterpret_cast<const void*>(&FakeOriginalFileExists);
-    const auto* method = &g_original_calls;
-
-    for (const auto* target : {
-             L"version.dll",
-             L"VERSION.DLL",
-             L"Version.Dll",
-             L"C:\\Client\\Dofus_Data\\..\\version.dll",
-             L"C:/Client/Dofus_Data/../VERSION.DLL",
-             L"C:\\Client\\Dofus_Data/..\\Version.dll",
-             L"version.dll.",
-             L"version.dll...",
-             L"version.dll ",
-             L"version.dll . ",
-             L"C:/Client/Dofus_Data/../version.dll.",
-             L"C:\\Client\\Dofus_Data\\..\\VERSION.DLL ",
-             L"version.dll::$DATA",
-             L"VERSION.DLL::$data",
-             L"version.dll:stream",
-             L"C:/Client/Dofus_Data/../version.dll::$DATA",
-             L"version.dll.::$DATA",
-             L"version.dll :$DATA",
-             L"C:version.dll",
-             L"c:VERSION.DLL::$DATA",
-         }) {
-        std::wstring path(target);
-        g_original_calls = 0u;
-        REQUIRE(!EvaluateFileCheckExists(&path, original, method, &FakeStringChars, &FakeStringLength));
-        REQUIRE(g_original_calls == 0u);
-    }
-
-    for (const auto* target : {
-             L"GameAssembly.dll",
-             L"AnotherExtension.dll",
-             L"global-metadata.dat",
-             L"C:/Client/Dofus_Data/StreamingAssets/Content/Data/table.asset.bundle",
-             L"myversion.dll",
-             L"version.dll.bak",
-             L"version.dll2",
-             L"version.dll/other.dll",
-             L"version.dll/",
-             L"version.dll\\",
-             L"",
-             L"versions.dll",
-             L"version.dll.bak::$DATA",
-             L"myversion.dll.",
-             L"version.dll2 ",
-             L"::$DATA",
-             L"C:",
-         }) {
-        std::wstring path(target);
-        for (const bool exists : {false, true}) {
-            g_original_result = exists;
-            g_original_calls = 0u;
-            REQUIRE(EvaluateFileCheckExists(
-                        &path, original, method, &FakeStringChars, &FakeStringLength) == exists);
-            REQUIRE(g_original_calls == 1u);
-            REQUIRE(g_last_path == &path);
-            REQUIRE(g_last_method == method);
-        }
-    }
-
-    g_original_calls = 0u;
-    g_original_result = false;
-    REQUIRE(!EvaluateFileCheckExists(nullptr, original, method, &FakeStringChars, &FakeStringLength));
-    REQUIRE(g_original_calls == 1u && g_last_path == nullptr && g_last_method == method);
-
-    std::wstring embedded_null(L"version.dll\0other.dll", 21u);
-    g_original_result = true;
-    g_original_calls = 0u;
-    REQUIRE(EvaluateFileCheckExists(
-        &embedded_null, original, method, &FakeStringChars, &FakeStringLength));
-    REQUIRE(g_original_calls == 1u);
-
-    // An unavailable string API must delegate instead of changing every result.
-    std::wstring target(L"version.dll");
-    g_original_result = true;
-    g_original_calls = 0u;
-    REQUIRE(EvaluateFileCheckExists(&target, original, method, nullptr, &FakeStringLength));
-    REQUIRE(g_original_calls == 1u);
-    g_original_calls = 0u;
-    REQUIRE(EvaluateFileCheckExists(&target, original, method, &FakeStringChars, nullptr));
-    REQUIRE(g_original_calls == 1u);
 }
 
 void TestCrashHelperBlockingPolicy() {
@@ -316,7 +209,6 @@ void TestLiveCrashHelperProcessGuard() {
 }  // namespace
 
 int main() {
-    TestFileCheckVersionDllHiding();
     TestCrashHelperBlockingPolicy();
     TestMethodPointerNeutralization();
     TestNeutralizeManagedSentrySafety();
