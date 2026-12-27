@@ -1714,28 +1714,45 @@ def resolve_static_isolation(
 # 6. Automatic static-leak scanner (finds new mutable per-session statics)
 # ---------------------------------------------------------------------------
 
+def collect_dedicated_handled_classes(symbols_map: Dict[str, Dict[str, Any]]) -> Set[Tuple[str, str]]:
+    """Collect classes already isolated via dedicated hooks/fields in SecondaryCompositor."""
+    handled: Set[Tuple[str, str]] = set()
+    for entry in symbols_map.values():
+        ns = entry.get("namespace", "")
+        owner = entry.get("owner_type", "")
+        target = entry.get("target", "")
+        kind = entry.get("kind", "")
+        if owner:
+            handled.add((ns, owner))
+        elif kind == "type" and target:
+            handled.add((ns, target))
+    return handled
+
+
 def scan_untracked_mutable_statics(
     idx: DumpIndex,
     anchors: Dict[str, str],
     tracked: Set[Tuple[str, str]],
+    dedicated: Optional[Set[Tuple[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Report Dofus classes holding static mutable references to per-session service interfaces."""
+    """Report Dofus classes holding untracked mutable static references to per-session service interfaces."""
     session_ifaces = {
         obf for obf, role in anchors.items()
         if role in {"EVENT_BUS_IFACE", "WORLD_PROVIDER_IFACE", "POP_CTX_IFACE", "ENTITY_INFOS_IFACE"}
     }
+    excluded = set(tracked) | (set(dedicated) if dedicated else set())
     findings: List[Dict[str, Any]] = []
     for c in idx.classes:
         if "." in c.name or "<" in c.name:
             continue
         if c.namespace and not c.namespace.startswith(("Core.", "AleCore.")):
             continue
-        if (c.namespace, c.name) in tracked:
+        if (c.namespace, c.name) in excluded:
             continue
         suspect_fields = [
-            {"name": f.name, "type": f.type_name, "readonly": f.is_readonly}
+            {"name": f.name, "type": f.type_name, "role": anchors.get(f.type_name, "UNKNOWN")}
             for f in c.fields
-            if f.is_static and not f.is_const and f.type_name in session_ifaces
+            if f.is_static and not f.is_const and not f.is_readonly and f.type_name in session_ifaces
         ]
         if suspect_fields:
             findings.append({
@@ -1743,6 +1760,7 @@ def scan_untracked_mutable_statics(
                 "name": c.name,
                 "fields": suspect_fields,
             })
+    findings.sort(key=lambda item: (item["namespace"], item["name"]))
     return findings
 
 
@@ -1758,7 +1776,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--client-version", default="", help="Override client version string.")
     parser.add_argument("--provenance", default="local-structural-auto")
     parser.add_argument("--catalog-revision", default="auto-v1")
-    parser.add_argument("--scan-statics", action="store_true", help="Also report untracked classes holding static session-service references.")
+    parser.add_argument("--scan-statics", action="store_true", help="Report untracked classes holding mutable static session-service references.")
+    parser.add_argument("--scan-statics-json", type=Path, default=None, help="Write static-leak scan findings to a JSON report file.")
+    parser.add_argument("--include-scanned-leaks", action="store_true", help="Automatically add scanned untracked mutable session-service classes to static_isolation in swap_only mode.")
+    parser.add_argument("--fail-on-static-leaks", action="store_true", help="Exit with code 2 when untracked mutable per-session static classes are detected.")
     args = parser.parse_args(argv)
 
     client_root = args.client_root.resolve() if args.client_root else pv.resolve_installed_client_root()
@@ -1779,6 +1800,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     shared_options = build_shared_options(idx)
     trade_hub_pair = ("", symbols_map["session.trade_hub.type"]["target"])
     static_isolation = resolve_static_isolation(idx, anchors, args.recipe, excluded_classes={trade_hub_pair})
+
+    dedicated = collect_dedicated_handled_classes(symbols_map)
+    tracked = {(e["namespace"], e["name"]) for e in static_isolation}
+    leaks = scan_untracked_mutable_statics(idx, anchors, tracked, dedicated=dedicated)
+
+    if args.include_scanned_leaks and leaks:
+        for item in leaks:
+            static_isolation.append({
+                "namespace": item["namespace"],
+                "name": item["name"],
+                "mode": "swap_only",
+            })
+        tracked = {(e["namespace"], e["name"]) for e in static_isolation}
+        leaks = scan_untracked_mutable_statics(idx, anchors, tracked, dedicated=dedicated)
 
     out_dir = args.profiles_root / client_version
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1838,12 +1873,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     print(f"Wrote validated profile to {out_dir}")
 
-    if args.scan_statics:
-        tracked = {(e["namespace"], e["name"]) for e in static_isolation}
-        leaks = scan_untracked_mutable_statics(idx, anchors, tracked)
-        print(f"Static leak scan: {len(leaks)} untracked class(es) with static session-service references.")
+    if args.scan_statics or args.scan_statics_json or args.fail_on_static_leaks:
+        print(f"Static leak scan: {len(leaks)} untracked mutable class(es) with static session-service references.")
         for item in leaks[:20]:
-            print(f"  - {item['namespace']}.{item['name']}: {item['fields']}")
+            label = f"{item['namespace']}.{item['name']}" if item["namespace"] else item["name"]
+            print(f"  - {label}: {item['fields']}")
+        if args.scan_statics_json:
+            args.scan_statics_json.parent.mkdir(parents=True, exist_ok=True)
+            report = {
+                "client_version": client_version,
+                "tracked_count": len(static_isolation),
+                "dedicated_count": len(dedicated),
+                "untracked_mutable_count": len(leaks),
+                "findings": leaks,
+            }
+            args.scan_statics_json.write_text(
+                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            print(f"Wrote static-leak report to {args.scan_statics_json}")
+        if args.fail_on_static_leaks and leaks:
+            return 2
     return 0
 
 

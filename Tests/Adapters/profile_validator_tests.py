@@ -696,6 +696,43 @@ def run_tests(repo_root: Path) -> None:
     tricky_path = Path("C:/nonexistent/O'Brien'; Start-Process calc; '/UnityPlayer.dll")
     require(_read_windows_product_version(tricky_path) == "")
 
+    # Structural static-leak scanner regression: detects untracked mutable session-service statics
+    # while ignoring readonly fields, already tracked classes, and dedicated-swap classes.
+    import auto_resolve_profile as arp
+    import dump_parser as dp
+
+    def make_cls(ns: str, name: str, fields):
+        c = dp.ClassDef(name=name, namespace=ns, kind="class", parents=[], typedef_index=0)
+        c.fields = fields
+        return c
+
+    c_leak = make_cls("", "xyz", [
+        dp.FieldDef(name="s_world", type_name="frx", is_static=True, is_const=False, is_readonly=False, offset=0, attrs=0x10, index=0),
+    ])
+    c_readonly = make_cls("", "roc", [
+        dp.FieldDef(name="s_bus", type_name="fnb", is_static=True, is_const=False, is_readonly=True, offset=0, attrs=0x30, index=0),
+    ])
+    c_tracked = make_cls("", "trk", [
+        dp.FieldDef(name="s_bus", type_name="fnb", is_static=True, is_const=False, is_readonly=False, offset=0, attrs=0x10, index=0),
+    ])
+    c_dedicated = make_cls("", "ded", [
+        dp.FieldDef(name="s_world", type_name="frx", is_static=True, is_const=False, is_readonly=False, offset=0, attrs=0x10, index=0),
+    ])
+    c_third_party = make_cls("UnityEngine.UIElements", "Panel", [
+        dp.FieldDef(name="s_bus", type_name="fnb", is_static=True, is_const=False, is_readonly=False, offset=0, attrs=0x10, index=0),
+    ])
+    syn_idx = dp.DumpIndex(classes=[c_leak, c_readonly, c_tracked, c_dedicated, c_third_party])
+    anchors = {"fnb": "EVENT_BUS_IFACE", "frx": "WORLD_PROVIDER_IFACE"}
+    dedicated = arp.collect_dedicated_handled_classes({
+        "session.entity_factory.root": {"namespace": "", "owner_type": "ded", "target": "f", "kind": "field"},
+    })
+    findings = arp.scan_untracked_mutable_statics(
+        syn_idx, anchors, tracked={("", "trk")}, dedicated=dedicated
+    )
+    require(len(findings) == 1, f"Expected 1 leak finding, got {findings}")
+    require(findings[0]["name"] == "xyz")
+    require(findings[0]["fields"][0]["role"] == "WORLD_PROVIDER_IFACE")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Tools/Profiles validator and schemas.")

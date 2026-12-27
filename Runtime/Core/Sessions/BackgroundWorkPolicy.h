@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -103,6 +104,152 @@ struct RebuildCoalesceScope {
         pending_target = TargetHandle{};
         return target;
     }
+};
+
+enum class PanelWorkKind : std::uint8_t {
+    TickScheduling = 0,
+    UpdateForRepaint = 1,
+    Repaint = 2,
+};
+
+struct BackgroundUiDeferralConfig {
+    bool enabled = true;
+    // Allow periodic background layout/style updates (2 Hz default) so hidden
+    // panels never starve layout callbacks while eliminating ~96% of 60 Hz work.
+    std::uint64_t background_layout_refresh_interval_ms = 500u;
+    // Let initial warmup or post-hide transition passes settle cleanly so Unity
+    // UI Toolkit processes root.visible = false before deferral engages.
+    std::uint32_t settle_passes_required = 2u;
+};
+
+struct BackgroundUiDeferralStats {
+    std::uint64_t repaints_deferred = 0u;
+    std::uint64_t updates_deferred = 0u;
+    std::uint64_t critical_bypasses = 0u;
+    std::uint64_t periodic_refreshes = 0u;
+};
+
+// Pure state machine deciding whether a UI Toolkit panel pass for a hidden tab
+// should run immediately or be deferred until the tab becomes visible (or a
+// critical notification / periodic safety-net refresh arrives).
+template <std::size_t MaxSlots>
+class BackgroundUiDeferralPolicy {
+public:
+    explicit BackgroundUiDeferralPolicy(BackgroundUiDeferralConfig config = {}) noexcept
+        : config_(config) {}
+
+    void SetEnabled(bool enabled) noexcept { config_.enabled = enabled; }
+    bool IsEnabled() const noexcept { return config_.enabled; }
+    void SetConfig(BackgroundUiDeferralConfig config) noexcept { config_ = config; }
+    const BackgroundUiDeferralConfig& Config() const noexcept { return config_; }
+    const BackgroundUiDeferralStats& Stats() const noexcept { return stats_; }
+
+    void ResetSlot(std::size_t slot) noexcept {
+        if (slot < MaxSlots) {
+            slots_[slot] = {};
+        }
+    }
+
+    // Called when a slot transitions into the background so root.visible = false
+    // settles cleanly over settle_passes_required passes before deferral begins.
+    void OnSlotHidden(std::size_t slot) noexcept {
+        if (slot == 0u || slot >= MaxSlots) return;
+        auto& st = slots_[slot];
+        st.update_settle_remaining = config_.settle_passes_required;
+        st.repaint_settle_remaining = config_.settle_passes_required;
+    }
+
+    // Called when a slot becomes foreground. Returns true if deferred UI work was pending.
+    bool OnSlotActivated(std::size_t slot) noexcept {
+        if (slot >= MaxSlots) return false;
+        auto& st = slots_[slot];
+        const bool had_deferred = st.deferred_dirty;
+        st.deferred_dirty = false;
+        st.critical_alert_pending = false;
+        st.update_settle_remaining = 0u;
+        st.repaint_settle_remaining = 0u;
+        return had_deferred;
+    }
+
+    // Marks a background slot as needing an immediate UI pass (e.g. combat turn,
+    // private message, group/trade invitation bringing focus to the account).
+    void NotifyCriticalAlert(std::size_t slot) noexcept {
+        if (slot == 0u || slot >= MaxSlots) return;
+        slots_[slot].critical_alert_pending = true;
+    }
+
+    // Returns true when the panel pass should be deferred (skipped) right now.
+    bool ShouldDefer(
+        std::size_t slot,
+        SessionVisibilityRole visibility,
+        PanelWorkKind kind,
+        std::uint64_t now_ms) noexcept {
+        if (!config_.enabled || slot == 0u || slot >= MaxSlots ||
+            visibility != SessionVisibilityRole::Background) {
+            return false;
+        }
+        // Scheduled UI timers and logical updaters always run so alerts, turn clocks,
+        // and data bindings remain responsive in the background.
+        if (kind == PanelWorkKind::TickScheduling) {
+            return false;
+        }
+        auto& st = slots_[slot];
+        if (kind == PanelWorkKind::UpdateForRepaint) {
+            if (!st.initialized) {
+                st.initialized = true;
+                st.update_settle_remaining = config_.settle_passes_required;
+                st.repaint_settle_remaining = config_.settle_passes_required;
+            }
+            if (st.update_settle_remaining > 0u) {
+                --st.update_settle_remaining;
+                st.last_update_ms = now_ms;
+                return false;
+            }
+            if (st.critical_alert_pending) {
+                st.critical_alert_pending = false;
+                st.last_update_ms = now_ms;
+                ++stats_.critical_bypasses;
+                return false;
+            }
+            if (config_.background_layout_refresh_interval_ms > 0u &&
+                now_ms >= st.last_update_ms &&
+                (now_ms - st.last_update_ms) >= config_.background_layout_refresh_interval_ms) {
+                st.last_update_ms = now_ms;
+                ++stats_.periodic_refreshes;
+                return false;
+            }
+            st.deferred_dirty = true;
+            ++stats_.updates_deferred;
+            return true;
+        }
+        // PanelWorkKind::Repaint
+        if (!st.initialized) {
+            st.initialized = true;
+            st.update_settle_remaining = config_.settle_passes_required;
+            st.repaint_settle_remaining = config_.settle_passes_required;
+        }
+        if (st.repaint_settle_remaining > 0u) {
+            --st.repaint_settle_remaining;
+            return false;
+        }
+        st.deferred_dirty = true;
+        ++stats_.repaints_deferred;
+        return true;
+    }
+
+private:
+    struct SlotState {
+        bool initialized = false;
+        bool deferred_dirty = false;
+        bool critical_alert_pending = false;
+        std::uint32_t update_settle_remaining = 0u;
+        std::uint32_t repaint_settle_remaining = 0u;
+        std::uint64_t last_update_ms = 0u;
+    };
+
+    BackgroundUiDeferralConfig config_{};
+    BackgroundUiDeferralStats stats_{};
+    std::array<SlotState, MaxSlots> slots_{};
 };
 
 }  // namespace single_window::core::sessions

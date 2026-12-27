@@ -2124,6 +2124,170 @@ void TestCombatSlotRefreshRoutesToOwningPanelSession() {
     REQUIRE(env.live_handle_count == 0u);
 }
 
+void TestLazyBackgroundUiDeferralSettleAndCriticalBypass() {
+    static std::uint64_t s_clock_ms = 1000u;
+    s_clock_ms = 1000u;
+
+    FakeEnv env{};
+    FakeEnv::active = &env;
+
+    FakeObject* primary_link = env.MakeObj(&env.cls_other, "link_A");
+    FakeObject* primary_bus = env.MakeObj(&env.cls_other, "bus_A");
+    FakeObject* primary_comp = env.MakeObj(&env.cls_game_compositor, "comp_A");
+    primary_comp->bus = primary_bus;
+    primary_comp->is_running = 1u;
+
+    FakeObject* primary_list = env.MakeObj(&env.cls_layer_list, "layers_A");
+    env.static_zaap_link = primary_link;
+    env.static_layers_list = primary_list;
+    for (std::size_t i = 0u; i < 10u; ++i) {
+        FakeObject* layer = env.MakeObj(&env.cls_ui_layer, "layer_A");
+        layer->layer_order = static_cast<std::int32_t>(i);
+        layer->layer_name = env.MakeStr(L"L" + std::to_wstring(i));
+        env.static_layers[i] = layer;
+        primary_list->list_items.push_back(layer);
+    }
+
+    FakeObject* link1 = env.MakeObj(&env.cls_other, "link1");
+    FakeObject* cam1 = env.MakeObj(&env.cls_other, "cam1");
+    FakeObject* ui1 = env.MakeObj(&env.cls_game_object, "ui1");
+    FakeObject* doc1 = env.MakeObj(&env.cls_other, "doc1");
+    FakeObject* root1 = env.MakeObj(&env.cls_other, "root1");
+    FakeObject* panel1 = env.MakeObj(&env.cls_other, "panel1");
+    doc1->root_element = root1;
+    root1->registry = panel1;
+
+    FakeObject* link2 = env.MakeObj(&env.cls_other, "link2");
+    FakeObject* cam2 = env.MakeObj(&env.cls_other, "cam2");
+    FakeObject* ui2 = env.MakeObj(&env.cls_game_object, "ui2");
+    FakeObject* doc2 = env.MakeObj(&env.cls_other, "doc2");
+    FakeObject* root2 = env.MakeObj(&env.cls_other, "root2");
+    FakeObject* panel2 = env.MakeObj(&env.cls_other, "panel2");
+    doc2->root_element = root2;
+    root2->registry = panel2;
+
+    FakeObject* sec1_bus = env.MakeObj(&env.cls_other, "sec1_bus");
+    FakeObject* sec2_bus = env.MakeObj(&env.cls_other, "sec2_bus");
+
+    const std::uintptr_t h_link1 = env.Pin(link1);
+    const std::uintptr_t h_cam1 = env.Pin(cam1);
+    const std::uintptr_t h_ui1 = env.Pin(ui1);
+    const std::uintptr_t h_doc1 = env.Pin(doc1);
+    const std::uintptr_t h_link2 = env.Pin(link2);
+    const std::uintptr_t h_cam2 = env.Pin(cam2);
+    const std::uintptr_t h_ui2 = env.Pin(ui2);
+    const std::uintptr_t h_doc2 = env.Pin(doc2);
+
+    {
+        auto bindings = env.MakeBindings();
+        bindings.visual_element_get_panel = [](void* ve, const void*) -> void* {
+            return ve ? static_cast<FakeObject*>(ve)->registry : nullptr;
+        };
+        bindings.monotonic_ms_clock = []() noexcept -> std::uint64_t { return s_clock_ms; };
+
+        SecondaryCompositorBootstrap boot(bindings);
+        boot.RegisterPrimaryCompositor(primary_comp);
+
+        std::string err;
+        env.next_secondary_bus = sec1_bus;
+        REQUIRE(boot.SpawnSecondaryCompositor(1u, {401, h_link1, h_cam1, h_ui1, h_doc1, 0, 0}, &err));
+        env.next_secondary_bus = sec2_bus;
+        REQUIRE(boot.SpawnSecondaryCompositor(2u, {402, h_link2, h_cam2, h_ui2, h_doc2, 0, 0}, &err));
+        boot.SetVisibleSlot(1u);
+
+        static int s_tick_runs = 0;
+        static int s_update_runs = 0;
+        static int s_repaint_runs = 0;
+        s_tick_runs = 0;
+        s_update_runs = 0;
+        s_repaint_runs = 0;
+
+        auto tick_cb = [](void*, const void*) { ++s_tick_runs; };
+        auto update_cb = [](void*, const void*) { ++s_update_runs; };
+        auto repaint_cb = [](void*, void*, const void*) { ++s_repaint_runs; };
+
+        // Foreground slot 1 always runs UpdateForRepaint and Repaint without deferral.
+        for (int i = 0; i < 5; ++i) {
+            boot.HandlePanelUpdateForRepaint(panel1, update_cb, nullptr);
+            boot.HandlePanelRepaint(panel1, nullptr, repaint_cb, nullptr);
+        }
+        REQUIRE(s_update_runs == 5);
+        REQUIRE(s_repaint_runs == 5);
+
+        // Hidden slot 2: TickSchedulingUpdaters (HandlePanelScopedZeroArg) is never deferred.
+        for (int i = 0; i < 4; ++i) {
+            boot.HandlePanelScopedZeroArg(panel2, tick_cb, nullptr);
+        }
+        REQUIRE(s_tick_runs == 4);
+
+        // Hidden slot 2 gets 2 settle passes so root.visible = false flushes cleanly,
+        // then subsequent passes within 500 ms are deferred.
+        s_update_runs = 0;
+        s_repaint_runs = 0;
+        for (int i = 0; i < 5; ++i) {
+            s_clock_ms += 16u;
+            boot.HandlePanelUpdateForRepaint(panel2, update_cb, nullptr);
+            boot.HandlePanelRepaint(panel2, nullptr, repaint_cb, nullptr);
+        }
+        REQUIRE(s_update_runs == 2);
+        REQUIRE(s_repaint_runs == 2);
+        REQUIRE(boot.InspectBackgroundUiDeferral().updates_deferred == 3u);
+        REQUIRE(boot.InspectBackgroundUiDeferral().repaints_deferred == 3u);
+
+        // A critical alert (combat turn / MP focus bring-to-front) on slot 2 bypasses update deferral immediately.
+        {
+            ScopedContextGuard ctx2(&boot, boot.EnterSlotContext(2u));
+            boot.HandleWindowFocusBringToFront([](const void*) {}, nullptr);
+        }
+        s_clock_ms += 16u;
+        boot.HandlePanelUpdateForRepaint(panel2, update_cb, nullptr);
+        REQUIRE(s_update_runs == 3);
+        REQUIRE(boot.InspectBackgroundUiDeferral().critical_bypasses == 1u);
+
+        // Periodic 500 ms safety-net refresh lets one hidden UpdateForRepaint run without starving layout.
+        s_clock_ms += 500u;
+        boot.HandlePanelUpdateForRepaint(panel2, update_cb, nullptr);
+        REQUIRE(s_update_runs == 4);
+        REQUIRE(boot.InspectBackgroundUiDeferral().periodic_refreshes == 1u);
+
+        // Switching visibility to slot 2 immediately resumes full-rate updates and repaints.
+        boot.SetVisibleSlot(2u);
+        s_update_runs = 0;
+        s_repaint_runs = 0;
+        for (int i = 0; i < 4; ++i) {
+            s_clock_ms += 16u;
+            boot.HandlePanelUpdateForRepaint(panel2, update_cb, nullptr);
+            boot.HandlePanelRepaint(panel2, nullptr, repaint_cb, nullptr);
+        }
+        REQUIRE(s_update_runs == 4);
+        REQUIRE(s_repaint_runs == 4);
+
+        // Disabling lazy background UI lets hidden slot 1 run every pass immediately.
+        boot.SetLazyBackgroundUiEnabled(false);
+        s_update_runs = 0;
+        s_repaint_runs = 0;
+        for (int i = 0; i < 4; ++i) {
+            s_clock_ms += 16u;
+            boot.HandlePanelUpdateForRepaint(panel1, update_cb, nullptr);
+            boot.HandlePanelRepaint(panel1, nullptr, repaint_cb, nullptr);
+        }
+        REQUIRE(s_update_runs == 4);
+        REQUIRE(s_repaint_runs == 4);
+
+        REQUIRE(boot.DestroySecondaryCompositor(1u));
+        REQUIRE(boot.DestroySecondaryCompositor(2u));
+    }
+    env.gc_handles.erase(h_link1); --env.live_handle_count;
+    env.gc_handles.erase(h_cam1); --env.live_handle_count;
+    env.gc_handles.erase(h_ui1); --env.live_handle_count;
+    env.gc_handles.erase(h_doc1); --env.live_handle_count;
+    env.gc_handles.erase(h_link2); --env.live_handle_count;
+    env.gc_handles.erase(h_cam2); --env.live_handle_count;
+    env.gc_handles.erase(h_ui2); --env.live_handle_count;
+    env.gc_handles.erase(h_doc2); --env.live_handle_count;
+    REQUIRE(env.live_handle_count == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -2136,7 +2300,8 @@ int main() {
     TestCursorResetOnTabSwitchAndBackgroundGuard();
     TestPanelRootCachingAndEntityFactoryScanSkipping();
     TestCombatSlotRefreshRoutesToOwningPanelSession();
+    TestLazyBackgroundUiDeferralSettleAndCriticalBypass();
     single_window::adapters::sessions::dofus::UiMemoryCleanupAdapterProbe::CheckPreserves64BitGcHandle();
-    std::cout << "adapters_secondary_compositor_ui_options PASSED (10 tests)\n";
+    std::cout << "adapters_secondary_compositor_ui_options PASSED (11 tests)\n";
     return 0;
 }

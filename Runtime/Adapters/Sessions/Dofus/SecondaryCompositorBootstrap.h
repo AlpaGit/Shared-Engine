@@ -102,6 +102,11 @@ public:
     std::size_t ActiveContextSlot() const noexcept { return active_context_slot_; }
     void SetVisibleSlot(std::size_t slot_index);
     std::size_t VisibleSlot() const noexcept { return visible_slot_; }
+    void SetLazyBackgroundUiEnabled(bool enabled) noexcept { bg_ui_deferral_.SetEnabled(enabled); }
+    bool IsLazyBackgroundUiEnabled() const noexcept { return bg_ui_deferral_.IsEnabled(); }
+    core::sessions::BackgroundUiDeferralStats InspectBackgroundUiDeferral() const noexcept {
+        return bg_ui_deferral_.Stats();
+    }
     void SetNeutralHostMode(bool neutral) noexcept { neutral_host_mode_ = neutral; }
     bool IsNeutralHostMode() const noexcept { return neutral_host_mode_; }
     bool SaveSlotOptions(std::size_t slot_index);
@@ -416,6 +421,8 @@ public:
     // layout/bindings, and generateVisualContent repaints like AreaChartElement hover callbacks)
     // to the owning session of the panel being updated or repainted.
     void HandlePanelScopedZeroArg(
+        void* panel, ServiceCallback fallback, const void* method_info);
+    void HandlePanelUpdateForRepaint(
         void* panel, ServiceCallback fallback, const void* method_info);
     void HandlePanelRepaint(
         void* panel, void* evt, ActionsCallback fallback, const void* method_info);
@@ -990,6 +997,7 @@ private:
             : core::sessions::SessionVisibilityRole::Background;
     }
     core::sessions::RebuildCoalesceScope<std::uintptr_t> skin_coalesce_state_{};
+    core::sessions::BackgroundUiDeferralPolicy<kMaxSlots> bg_ui_deferral_{};
     bool draining_deferred_skins_ = false;
     std::size_t skin_drain_cursor_ = 1u;
     DeferredSkinClockFn deferred_skin_clock_fn_ = nullptr;

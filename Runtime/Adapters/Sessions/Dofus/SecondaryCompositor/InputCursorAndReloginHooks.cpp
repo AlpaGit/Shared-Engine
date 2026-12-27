@@ -453,6 +453,10 @@ void SecondaryCompositorBootstrap::SetVisibleSlot(std::size_t slot_index) {
     }
     const auto previous_slot = visible_slot_;
     visible_slot_ = slot_index;
+    if (previous_slot != slot_index) {
+        bg_ui_deferral_.OnSlotHidden(previous_slot);
+    }
+    (void)bg_ui_deferral_.OnSlotActivated(slot_index);
     InvalidatePanelCaches();
     render_arbiter_stats_.last_visible_slot_error_mask = 0u;
     const auto render_plan = render_arbiter_.SetVisibleContext(slot_index);
@@ -626,12 +630,42 @@ void SecondaryCompositorBootstrap::HandlePanelScopedZeroArg(
     }
 }
 
+void SecondaryCompositorBootstrap::HandlePanelUpdateForRepaint(
+    void* panel, ServiceCallback fallback, const void* method_info) {
+    std::uintptr_t prev_token = CurrentContextToken();
+    if (resolved_ && IsCurrentThreadMain() && panel != nullptr) {
+        const std::size_t slot = FindSlotByPanel(panel);
+        if (slot > 0u) {
+            if (bg_ui_deferral_.ShouldDefer(
+                    slot,
+                    VisibilityRoleForSlot(slot),
+                    core::sessions::PanelWorkKind::UpdateForRepaint,
+                    MonotonicMsNow())) {
+                return;
+            }
+            prev_token = EnterSlotContext(slot);
+            ++panel_updates_scoped_count_;
+        }
+    }
+    ScopedContextGuard guard(this, prev_token);
+    if (fallback != nullptr) {
+        fallback(panel, method_info);
+    }
+}
+
 void SecondaryCompositorBootstrap::HandlePanelRepaint(
     void* panel, void* evt, ActionsCallback fallback, const void* method_info) {
     std::uintptr_t prev_token = CurrentContextToken();
     if (resolved_ && IsCurrentThreadMain() && panel != nullptr) {
         const std::size_t slot = FindSlotByPanel(panel);
         if (slot > 0u) {
+            if (bg_ui_deferral_.ShouldDefer(
+                    slot,
+                    VisibilityRoleForSlot(slot),
+                    core::sessions::PanelWorkKind::Repaint,
+                    MonotonicMsNow())) {
+                return;
+            }
             prev_token = EnterSlotContext(slot);
             ++panel_updates_scoped_count_;
         }

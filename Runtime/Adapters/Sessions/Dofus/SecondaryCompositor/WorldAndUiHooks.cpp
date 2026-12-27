@@ -914,6 +914,7 @@ void SecondaryCompositorBootstrap::HandleWindowFocusBringToFront(
             // Teardown callbacks can still request focus after cancellation has started.
             pending_focus_request_token_ = CurrentContextToken();
             ++window_focus_switches_requested_;
+            bg_ui_deferral_.NotifyCriticalAlert(slot);
         }
     }
     // Always forward to the OS bring-to-front helper so the shared game window

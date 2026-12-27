@@ -212,6 +212,7 @@ void SingleWindowLiveHost::InitializeOnMainThread() {
             secondary_bootstrap_ = std::make_unique<adapters::sessions::dofus::SecondaryCompositorBootstrap>(
                 game_assembly_module_, secondary_targets_);
             secondary_bootstrap_->SetNeutralHostMode(IsNeutral());
+            secondary_bootstrap_->SetLazyBackgroundUiEnabled(feature_config_.enable_lazy_background_ui);
             LogLine("map_binding=area_input map_pass=begin_camera_rendering");
             const auto sec_res = secondary_bootstrap_->ResolveSymbols();
             const std::size_t static_refs = secondary_bootstrap_->IsolatedStaticRefCount();
@@ -812,6 +813,7 @@ void SingleWindowLiveHost::CompleteShutdownAfterClientQuit() {
         const auto ctx_prof = secondary_bootstrap_->InspectContextSwitchProfile();
         const auto opts_stats = secondary_bootstrap_->InspectOptionsStats();
         const auto ar_stats = secondary_bootstrap_->InspectAssetRetention();
+        const auto bg_ui_stats = secondary_bootstrap_->InspectBackgroundUiDeferral();
         LogLine("context_switches=" + std::to_string(secondary_bootstrap_->ContextSwitchCount()) +
                 " context_switch_wall_ns=" + std::to_string(secondary_bootstrap_->ContextSwitchWallNs()) +
                 " ctx_dedicated_ns=" + std::to_string(ctx_prof.dedicated_statics_wall_ns) +
@@ -882,7 +884,11 @@ void SingleWindowLiveHost::CompleteShutdownAfterClientQuit() {
                 " anim_protected=" + std::to_string(ar_stats.live_assets_protected) +
                 " anim_released=" + std::to_string(ar_stats.deferred_assets_released) +
                 " anim_deferred_now=" + std::to_string(secondary_bootstrap_->DeferredAnimatedAssetCount()) +
-                " skins_pending=" + std::to_string(secondary_bootstrap_->PendingDeferredSkinsCount()));
+                " skins_pending=" + std::to_string(secondary_bootstrap_->PendingDeferredSkinsCount()) +
+                " bg_ui_repaints_deferred=" + std::to_string(bg_ui_stats.repaints_deferred) +
+                " bg_ui_updates_deferred=" + std::to_string(bg_ui_stats.updates_deferred) +
+                " bg_ui_critical_bypasses=" + std::to_string(bg_ui_stats.critical_bypasses) +
+                " bg_ui_periodic_refreshes=" + std::to_string(bg_ui_stats.periodic_refreshes));
         secondary_bootstrap_->UninstallHooks();
         secondary_bootstrap_.reset();
     }

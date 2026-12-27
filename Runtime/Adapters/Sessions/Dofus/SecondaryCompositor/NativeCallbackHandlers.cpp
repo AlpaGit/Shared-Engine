@@ -414,7 +414,7 @@ void SecondaryCompositorBootstrap::HandleNativePanelUpdateForRepaint(
     if (void* tramp = detour_panel_update_for_repaint_.Trampoline(); tramp != nullptr) {
         std::memcpy(&orig, &tramp, sizeof(orig));
     }
-    HandlePanelScopedZeroArg(panel, orig, method_info);
+    HandlePanelUpdateForRepaint(panel, orig, method_info);
 }
 
 void SecondaryCompositorBootstrap::HandleNativePanelRepaint(

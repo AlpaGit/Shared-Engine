@@ -136,6 +136,7 @@ bool SecondaryCompositorBootstrap::SpawnSecondaryCompositor(
     if (!EnsurePrimaryStaticsCaptured()) {
         return fail("Primary context is unavailable.");
     }
+    bg_ui_deferral_.ResetSlot(slot_index);
 
     // Create inactive GameObject so we can register its GameCompositor handle BEFORE Awake() runs.
     void* go = bindings_.object_new(bindings_.game_object_class);
@@ -265,6 +266,7 @@ bool SecondaryCompositorBootstrap::DestroySecondaryCompositor(std::size_t slot_i
     if (pending_focus_request_token_ && DecodeContextSlot(*pending_focus_request_token_) == slot_index) {
         pending_focus_request_token_.reset();
     }
+    bg_ui_deferral_.ResetSlot(slot_index);
 
     // Disable this slot's PostProcess Volume and run GameObject OnDisable inside the
     // closing slot's own static context so teardown never mutates another active account.
