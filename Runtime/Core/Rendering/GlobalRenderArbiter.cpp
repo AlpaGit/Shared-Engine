@@ -200,20 +200,25 @@ bool GlobalRenderArbiter::ShouldForwardMapEnvironmentWrite(RenderContextId conte
 }
 
 MapEnvironmentAction GlobalRenderArbiter::RecordMapEnvironmentApplied(
-    RenderContextId context_id, bool applied_to_live_gpu) noexcept {
+    RenderContextId context_id,
+    bool applied_to_live_gpu,
+    std::uint64_t environment_signature) noexcept {
     MapEnvironmentAction action{};
     action.target_context = visible_context_;
     if (context_id >= kMaxRenderContexts) {
         return action;
     }
     map_environment_ready_[context_id] = true;
+    map_environment_signatures_[context_id] = environment_signature;
     if (!applied_to_live_gpu) {
         return action;
     }
     applied_map_environment_context_ = context_id;
+    applied_map_environment_signature_ = environment_signature;
     if (context_id != visible_context_ && visible_context_ < kMaxRenderContexts &&
         map_environment_ready_[visible_context_]) {
         applied_map_environment_context_ = visible_context_;
+        applied_map_environment_signature_ = map_environment_signatures_[visible_context_];
         action.restore_visible = true;
         action.target_context = visible_context_;
     }
@@ -222,6 +227,7 @@ MapEnvironmentAction GlobalRenderArbiter::RecordMapEnvironmentApplied(
 
 void GlobalRenderArbiter::InvalidateAppliedMapEnvironment() noexcept {
     applied_map_environment_context_ = kNoRenderContext;
+    applied_map_environment_signature_ = 0u;
 }
 
 bool GlobalRenderArbiter::HasMapEnvironment(RenderContextId context_id) const noexcept {
@@ -242,8 +248,19 @@ RenderVisibilityPlan GlobalRenderArbiter::SetVisibleContext(RenderContextId cont
         plan.apply_world_passes = true;
     }
     if (map_environment_ready_[context_id] && applied_map_environment_context_ != context_id) {
+        const std::uint64_t target_sig = map_environment_signatures_[context_id];
+        const bool same_shared_env =
+            map_environment_sharing_enabled_ &&
+            applied_map_environment_context_ < kMaxRenderContexts &&
+            target_sig != 0u &&
+            target_sig == applied_map_environment_signature_;
         applied_map_environment_context_ = context_id;
-        plan.apply_map_environment = true;
+        applied_map_environment_signature_ = target_sig;
+        if (same_shared_env) {
+            plan.map_environment_shared_hit = true;
+        } else {
+            plan.apply_map_environment = true;
+        }
     }
     return plan;
 }
@@ -259,8 +276,10 @@ void GlobalRenderArbiter::ResetContext(RenderContextId context_id) noexcept {
     map_load_active_[context_id] = false;
     map_suspended_[context_id] = false;
     map_environment_ready_[context_id] = false;
+    map_environment_signatures_[context_id] = 0u;
     if (applied_map_environment_context_ == context_id) {
         applied_map_environment_context_ = kNoRenderContext;
+        applied_map_environment_signature_ = 0u;
     }
     desired_world_passes_[context_id] = true;
     desired_post_process_enabled_[context_id] = true;
@@ -270,12 +289,14 @@ void GlobalRenderArbiter::ResetAll() noexcept {
     visible_context_ = kNoRenderContext;
     applied_world_passes_ = true;
     applied_map_environment_context_ = kNoRenderContext;
+    applied_map_environment_signature_ = 0u;
     desired_target_frame_rate_.reset();
     user_target_frame_rate_authoritative_ = false;
     window_minimized_ = false;
     map_load_active_.fill(false);
     map_suspended_.fill(false);
     map_environment_ready_.fill(false);
+    map_environment_signatures_.fill(0u);
     desired_world_passes_.fill(true);
     desired_post_process_enabled_.fill(true);
 }

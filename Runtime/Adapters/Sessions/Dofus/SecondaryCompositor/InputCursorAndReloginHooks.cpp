@@ -458,6 +458,7 @@ void SecondaryCompositorBootstrap::SetVisibleSlot(std::size_t slot_index) {
     }
     (void)bg_ui_deferral_.OnSlotActivated(slot_index);
     InvalidatePanelCaches();
+    const auto prev_applied_env_slot = render_arbiter_.AppliedMapEnvironmentContext();
     render_arbiter_stats_.last_visible_slot_error_mask = 0u;
     const auto render_plan = render_arbiter_.SetVisibleContext(slot_index);
 
@@ -495,7 +496,21 @@ void SecondaryCompositorBootstrap::SetVisibleSlot(std::size_t slot_index) {
                 }
             }
         }
-        if (render_plan.apply_map_environment) {
+        bool should_replay_env = render_plan.apply_map_environment;
+        if (!should_replay_env && render_plan.map_environment_shared_hit) {
+            const bool exact_match =
+                prev_applied_env_slot < kMaxSlots &&
+                map_env_store_.HasIdenticalEnvironment(
+                    prev_applied_env_slot,
+                    slot_index,
+                    [this](std::uintptr_t h) noexcept { return ResolveHandle(h); });
+            if (exact_match) {
+                ++render_arbiter_stats_.map_environment_shared_skips;
+            } else {
+                should_replay_env = true;
+            }
+        }
+        if (should_replay_env) {
             const auto failed_before = render_arbiter_stats_.map_environment_failed;
             if (ReplayMapEnvironmentForSlot(slot_index)) {
                 ++render_arbiter_stats_.map_environment_replayed;

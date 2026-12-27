@@ -4090,6 +4090,146 @@ void TestSharedUiAnimatedPoolRelocationAndReparentedSkinDrain() {
     REQUIRE(st.moved_roots.size() == moves_before);
 }
 
+void TestSharedMapEnvironmentDeduplicatesSameMapTabSwitches() {
+    FakeEnv env{};
+    FakeEnv::active = &env;
+
+    FakeObject* primary_link = env.MakeObj(&env.cls_other, "link_A");
+    FakeObject* primary_bus = env.MakeObj(&env.cls_other, "bus_A");
+    FakeObject* primary_comp = env.MakeObj(&env.cls_game_compositor, "comp_A");
+    primary_comp->bus = primary_bus;
+    primary_comp->is_running = 1u;
+
+    FakeObject* primary_list = env.MakeObj(&env.cls_layer_list, "layers_A");
+    env.static_zaap_link = primary_link;
+    env.static_layers_list = primary_list;
+    for (std::size_t i = 0u; i < 10u; ++i) {
+        FakeObject* layer = env.MakeObj(&env.cls_ui_layer, "layer_A");
+        layer->layer_order = static_cast<std::int32_t>(i);
+        layer->layer_name = env.MakeStr(L"L" + std::to_wstring(i));
+        env.static_layers[i] = layer;
+        primary_list->list_items.push_back(layer);
+    }
+
+    FakeObject* mr1 = env.MakeObj(&env.cls_other, "mr1");
+    FakeObject* mr2 = env.MakeObj(&env.cls_other, "mr2");
+    FakeObject* shared_tex = env.MakeObj(&env.cls_other, "shared_noise_tex");
+
+    static int s_float_writes = 0;
+    static int s_tex_writes = 0;
+    static float s_last_float = 0.0f;
+    s_float_writes = 0;
+    s_tex_writes = 0;
+    s_last_float = 0.0f;
+
+    auto b = env.MakeBindings();
+    b.shader_set_global_float_id = [](std::int32_t, float v, const void*) {
+        ++s_float_writes;
+        s_last_float = v;
+    };
+    b.shader_set_global_texture_id = [](std::int32_t, void*, const void*) {
+        ++s_tex_writes;
+    };
+
+    const std::uintptr_t h_link1 = env.Pin(env.MakeObj(&env.cls_other, "l1"));
+    const std::uintptr_t h_cam1 = env.Pin(env.MakeObj(&env.cls_other, "c1"));
+    const std::uintptr_t h_ui1 = env.Pin(env.MakeObj(&env.cls_game_object, "u1"));
+    const std::uintptr_t h_doc1 = env.Pin(env.MakeObj(&env.cls_other, "d1"));
+    const std::uintptr_t h_link2 = env.Pin(env.MakeObj(&env.cls_other, "l2"));
+    const std::uintptr_t h_cam2 = env.Pin(env.MakeObj(&env.cls_other, "c2"));
+    const std::uintptr_t h_ui2 = env.Pin(env.MakeObj(&env.cls_game_object, "u2"));
+    const std::uintptr_t h_doc2 = env.Pin(env.MakeObj(&env.cls_other, "d2"));
+
+    {
+        SecondaryCompositorBootstrap boot(b);
+        boot.RegisterPrimaryCompositor(primary_comp);
+
+        std::string err;
+        env.next_secondary_bus = env.MakeObj(&env.cls_other, "bus_1");
+        REQUIRE(boot.SpawnSecondaryCompositor(1u, {501, h_link1, h_cam1, h_ui1, h_doc1, 0, 0}, &err));
+        env.next_secondary_bus = env.MakeObj(&env.cls_other, "bus_2");
+        REQUIRE(boot.SpawnSecondaryCompositor(2u, {502, h_link2, h_cam2, h_ui2, h_doc2, 0, 0}, &err));
+        boot.SetVisibleSlot(1u);
+
+        struct EnvCtx {
+            SecondaryCompositorBootstrap* boot = nullptr;
+            void* tex = nullptr;
+            float wind = 0.0f;
+        };
+        static EnvCtx* s_env = nullptr;
+        EnvCtx ctx{&boot, shared_tex, 3.5f};
+        s_env = &ctx;
+
+        auto apply_env = [](void*, const void*) {
+            s_env->boot->HandleShaderSetGlobalFloatId(
+                10, s_env->wind,
+                [](std::int32_t, float v, const void*) { ++s_float_writes; s_last_float = v; },
+                nullptr);
+            s_env->boot->HandleShaderSetGlobalTextureId(
+                20, s_env->tex,
+                [](std::int32_t, void*, const void*) { ++s_tex_writes; },
+                nullptr);
+        };
+
+        // Slot 1 (visible) applies map A environment -> live GPU writes run once.
+        {
+            const auto t1 = boot.EnterSlotContext(1u);
+            boot.HandleMapRendererApplyEnvironment(mr1, apply_env, nullptr);
+            boot.LeaveContext(t1);
+        }
+        REQUIRE(s_float_writes == 1 && s_tex_writes == 1 && s_last_float == 3.5f);
+
+        // Slot 2 (background) loads the exact same map A environment -> suppressed from live GPU.
+        {
+            const auto t2 = boot.EnterSlotContext(2u);
+            boot.HandleMapRendererApplyEnvironment(mr2, apply_env, nullptr);
+            boot.LeaveContext(t2);
+        }
+        REQUIRE(s_float_writes == 1 && s_tex_writes == 1);
+
+        // Switching 1 -> 2 -> 1 on the same map skips shader replay completely!
+        boot.SetVisibleSlot(2u);
+        boot.SetVisibleSlot(1u);
+        REQUIRE(s_float_writes == 1 && s_tex_writes == 1);
+        REQUIRE(boot.InspectRenderArbiter().map_environment_replayed == 0u);
+        REQUIRE(boot.InspectRenderArbiter().map_environment_shared_skips == 2u);
+
+        // Slot 2 enters a different map (wind = 7.25f) -> switching to slot 2 replays!
+        ctx.wind = 7.25f;
+        {
+            const auto t2 = boot.EnterSlotContext(2u);
+            boot.HandleMapRendererApplyEnvironment(mr2, apply_env, nullptr);
+            boot.LeaveContext(t2);
+        }
+        boot.SetVisibleSlot(2u);
+        REQUIRE(s_float_writes == 2 && s_tex_writes == 2 && s_last_float == 7.25f);
+        REQUIRE(boot.InspectRenderArbiter().map_environment_replayed == 1u);
+
+        // Disabling shared map environment forces replay even on identical maps.
+        boot.SetSharedMapEnvironmentEnabled(false);
+        {
+            const auto t1 = boot.EnterSlotContext(1u);
+            boot.HandleMapRendererApplyEnvironment(mr1, apply_env, nullptr);
+            boot.LeaveContext(t1);
+        }
+        boot.SetVisibleSlot(1u);
+        REQUIRE(s_float_writes == 3 && s_tex_writes == 3);
+        REQUIRE(boot.InspectRenderArbiter().map_environment_replayed == 2u);
+
+        REQUIRE(boot.DestroySecondaryCompositor(1u));
+        REQUIRE(boot.DestroySecondaryCompositor(2u));
+    }
+    env.gc_handles.erase(h_link1); --env.live_handle_count;
+    env.gc_handles.erase(h_cam1); --env.live_handle_count;
+    env.gc_handles.erase(h_ui1); --env.live_handle_count;
+    env.gc_handles.erase(h_doc1); --env.live_handle_count;
+    env.gc_handles.erase(h_link2); --env.live_handle_count;
+    env.gc_handles.erase(h_cam2); --env.live_handle_count;
+    env.gc_handles.erase(h_ui2); --env.live_handle_count;
+    env.gc_handles.erase(h_doc2); --env.live_handle_count;
+    REQUIRE(env.live_handle_count == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -4107,6 +4247,7 @@ int main() {
     TestDirectStaticFieldFastPathAndIdleDeferredAssetPurge();
     TestWindowFocusBringToFrontRequestsTabSwitch();
     TestSharedUiAnimatedPoolRelocationAndReparentedSkinDrain();
-    std::cout << "adapters_secondary_compositor_world_assets PASSED (14 tests)\n";
+    TestSharedMapEnvironmentDeduplicatesSameMapTabSwitches();
+    std::cout << "adapters_secondary_compositor_world_assets PASSED (15 tests)\n";
     return 0;
 }

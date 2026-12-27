@@ -14,6 +14,7 @@ struct RenderVisibilityPlan {
     bool apply_world_passes = false;
     bool world_passes_enabled = true;
     bool apply_map_environment = false;
+    bool map_environment_shared_hit = false;
 };
 
 // Outcome returned when a render context applies its map's shared global visual environment
@@ -120,15 +121,29 @@ public:
     // to Unity's live global GPU state (only the currently visible context may mutate live globals).
     bool ShouldForwardMapEnvironmentWrite(RenderContextId context_id) const noexcept;
 
+    void SetMapEnvironmentSharingEnabled(bool enabled) noexcept {
+        map_environment_sharing_enabled_ = enabled;
+    }
+    bool IsMapEnvironmentSharingEnabled() const noexcept {
+        return map_environment_sharing_enabled_;
+    }
+
     // Records that a context completed a map-environment pass (wind/waves/noise shaders and
     // map environment state). When applied_to_live_gpu is false, the background context's writes
     // were captured into its snapshot and suppressed from the GPU, leaving live ownership intact.
+    // An optional non-zero environment_signature allows same-map sessions to skip redundant
+    // global GPU shader replays when switching tabs.
     MapEnvironmentAction RecordMapEnvironmentApplied(
-        RenderContextId context_id, bool applied_to_live_gpu = true) noexcept;
+        RenderContextId context_id,
+        bool applied_to_live_gpu = true,
+        std::uint64_t environment_signature = 0u) noexcept;
     void InvalidateAppliedMapEnvironment() noexcept;
     bool HasMapEnvironment(RenderContextId context_id) const noexcept;
     RenderContextId AppliedMapEnvironmentContext() const noexcept {
         return applied_map_environment_context_;
+    }
+    std::uint64_t AppliedMapEnvironmentSignature() const noexcept {
+        return applied_map_environment_signature_;
     }
 
     // Transfers foreground visibility to a context and returns the reconciliation plan.
@@ -144,12 +159,15 @@ private:
     RenderContextId visible_context_ = kNoRenderContext;
     bool applied_world_passes_ = true;
     RenderContextId applied_map_environment_context_ = kNoRenderContext;
+    std::uint64_t applied_map_environment_signature_ = 0u;
+    bool map_environment_sharing_enabled_ = true;
     std::optional<std::int32_t> desired_target_frame_rate_{};
     bool user_target_frame_rate_authoritative_ = false;
     bool window_minimized_ = false;
     std::array<bool, kMaxRenderContexts> map_load_active_{};
     std::array<bool, kMaxRenderContexts> map_suspended_{};
     std::array<bool, kMaxRenderContexts> map_environment_ready_{};
+    std::array<std::uint64_t, kMaxRenderContexts> map_environment_signatures_{};
     std::array<bool, kMaxRenderContexts> desired_world_passes_{};
     std::array<bool, kMaxRenderContexts> desired_post_process_enabled_{};
 };

@@ -886,7 +886,9 @@ void SecondaryCompositorBootstrap::RunShaderCapture(
         if (fallback) fallback(source, method_info);
         if (!IsContextTokenValid(owner)) return;
     }
-    render_arbiter_.RecordMapEnvironmentApplied(slot, forward_live);
+    const std::uint64_t env_sig = map_env_store_.ComputeSignature(
+        slot, [this](std::uintptr_t h) noexcept { return ResolveHandle(h); });
+    render_arbiter_.RecordMapEnvironmentApplied(slot, forward_live, env_sig);
     if (kind == ShaderSource::Environment && !forward_live) {
         try {
             SyncPostProcessVolumes();

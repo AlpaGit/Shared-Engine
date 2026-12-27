@@ -104,6 +104,12 @@ public:
     std::size_t VisibleSlot() const noexcept { return visible_slot_; }
     void SetLazyBackgroundUiEnabled(bool enabled) noexcept { bg_ui_deferral_.SetEnabled(enabled); }
     bool IsLazyBackgroundUiEnabled() const noexcept { return bg_ui_deferral_.IsEnabled(); }
+    void SetSharedMapEnvironmentEnabled(bool enabled) noexcept {
+        render_arbiter_.SetMapEnvironmentSharingEnabled(enabled);
+    }
+    bool IsSharedMapEnvironmentEnabled() const noexcept {
+        return render_arbiter_.IsMapEnvironmentSharingEnabled();
+    }
     core::sessions::BackgroundUiDeferralStats InspectBackgroundUiDeferral() const noexcept {
         return bg_ui_deferral_.Stats();
     }

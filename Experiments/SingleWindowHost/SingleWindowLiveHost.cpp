@@ -213,6 +213,7 @@ void SingleWindowLiveHost::InitializeOnMainThread() {
                 game_assembly_module_, secondary_targets_);
             secondary_bootstrap_->SetNeutralHostMode(IsNeutral());
             secondary_bootstrap_->SetLazyBackgroundUiEnabled(feature_config_.enable_lazy_background_ui);
+            secondary_bootstrap_->SetSharedMapEnvironmentEnabled(feature_config_.enable_shared_map_environment);
             LogLine("map_binding=area_input map_pass=begin_camera_rendering");
             const auto sec_res = secondary_bootstrap_->ResolveSymbols();
             const std::size_t static_refs = secondary_bootstrap_->IsolatedStaticRefCount();
@@ -789,6 +790,7 @@ void SingleWindowLiveHost::CompleteShutdownAfterClientQuit() {
                 " render_map_env_suppressed=" + std::to_string(render_arb.map_environment_suppressed) +
                 " render_map_env_restored=" + std::to_string(render_arb.map_environment_restored) +
                 " render_map_env_replayed=" + std::to_string(render_arb.map_environment_replayed) +
+                " render_map_env_shared_skips=" + std::to_string(render_arb.map_environment_shared_skips) +
                 " render_map_env_props_replayed=" + std::to_string(render_arb.map_environment_properties_replayed) +
                 " render_map_env_failed=" + std::to_string(render_arb.map_environment_failed) +
                 " render_sync_time_observed=" + std::to_string(render_arb.map_sync_time_observed) +

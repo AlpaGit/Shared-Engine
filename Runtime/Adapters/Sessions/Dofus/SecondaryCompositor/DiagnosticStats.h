@@ -138,6 +138,7 @@ struct RenderArbiterStats {
     std::uint64_t map_environment_suppressed = 0;
     std::uint64_t map_environment_restored = 0;
     std::uint64_t map_environment_replayed = 0;
+    std::uint64_t map_environment_shared_skips = 0;
     std::uint64_t map_environment_properties_replayed = 0;
     std::uint64_t map_environment_failed = 0;
     std::uint64_t map_sync_time_observed = 0;

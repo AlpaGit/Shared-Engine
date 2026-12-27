@@ -134,6 +134,28 @@ python -B Tools/Trial/stage_single_window_host.py status  --build-dir build/live
 
 ---
 
+## Ajouts de la branche `v2` (fork)
+
+Cette branche `v2` repart de l'architecture mono-fenêtre upstream et ajoute les évolutions suivantes :
+
+- **Suppression de `FileCheckGuard`** : aucun masquage de `version.dll` sur `System.IO.File.Exists`.
+- **Résolveur structurel autonome (354 symboles)** : [Tools/Profiles/auto_resolve_profile.py](Tools/Profiles/auto_resolve_profile.py) reconstruit `profile.json`, `symbols.json`, `static_isolation` et `shared_options` directement depuis `GameAssembly.dll` et `global-metadata.dat` en Python pur, sans identifiants obfusqués en dur et sans profil externe requis.
+- **Scanner de fuites statiques** : `auto_resolve_profile.py --scan-statics` (avec `--scan-statics-json`, `--include-scanned-leaks` et `--fail-on-static-leaks`) détecte automatiquement les classes Dofus contenant des champs statiques mutables non suivis qui référencent des services de session.
+- **Configuration modulaire et sharding multi-fenêtres (`shared-engine.ini`)** : un fichier optionnel `shared-engine.ini` placé à côté de `Dofus.exe` (ou les variables `SHARED_ENGINE_*`) permet d'activer ou désactiver chaque brique indépendamment :
+  - `optimizations_only = true` (ou `enable_multi_session = false`) : garde des fenêtres Dofus classiques tout en conservant uniquement les optimisations moteur (Boehm GC, pacing `Animator2D`, nettoyage cache sprites UI).
+  - `max_accounts_per_host = 4` et `max_host_shards = 2` : répartit automatiquement les comptes sur plusieurs fenêtres hôtes (par exemple 2 fenêtres de 4 comptes au lieu d'une seule fenêtre de 8) via débordement `FULL` sur le pipe nommé.
+  - `enable_lazy_background_ui = true` : diffère `Panel.Repaint` et cadence `Panel.UpdateForRepaint` à 2 Hz sur les onglets masqués (après deux passes de stabilisation de masquage pour éviter tout fantôme visuel), tout en laissant passer `TickSchedulingUpdaters` et en débloquant immédiatement les alertes critiques (tour de combat, MP, mise au premier plan).
+  - `enable_shared_map_environment = true` : calcule une empreinte exacte de l'environnement global de carte (shaders + sync time) et évite les re-soumissions GPU redondantes lors des bascules d'onglet entre comptes situés sur la même carte.
+
+Exemple de génération complète et autonome de `dist/version.dll` avec Ninja et MSVC :
+
+```powershell
+python -B Tools/Profiles/auto_resolve_profile.py --scan-statics
+python -B Tools/Trial/build_standalone_dll.py --auto-resolve --generator Ninja --build-dir build/standalone
+```
+
+---
+
 ## Partager un retour
 
 Un retour confirmant une session stable de plusieurs heures aide autant qu’un rapport de bug reproductible. Dans une issue GitHub ou sur Discord, précisez :

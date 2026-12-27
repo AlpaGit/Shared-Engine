@@ -467,6 +467,47 @@ void TestSpriteCacheEvictionPolicy() {
     }
 }
 
+void TestSharedMapEnvironmentSignatureSkipping() {
+    GlobalRenderArbiter arbiter{};
+    arbiter.SetVisibleContext(1u);
+    Expect(arbiter.IsMapEnvironmentSharingEnabled(), "Shared map environment enabled by default");
+
+    // Context 1 and Context 2 load the exact same map environment (signature 0xAA11).
+    (void)arbiter.RecordMapEnvironmentApplied(1u, true, 0xAA11ull);
+    (void)arbiter.RecordMapEnvironmentApplied(2u, false, 0xAA11ull);
+    Expect(arbiter.AppliedMapEnvironmentSignature() == 0xAA11ull, "Applied signature matches context 1");
+
+    // Switching 1 -> 2 -> 1 skips GPU replay cleanly because signatures match.
+    const auto to_2 = arbiter.SetVisibleContext(2u);
+    Expect(!to_2.apply_map_environment && to_2.map_environment_shared_hit,
+           "Same-map tab switch skips shader replay via shared hit");
+    const auto back_1 = arbiter.SetVisibleContext(1u);
+    Expect(!back_1.apply_map_environment && back_1.map_environment_shared_hit,
+           "Switching back on same map also skips replay");
+
+    // Context 2 moves to a different map (signature 0xBB22): switching to 2 must replay.
+    (void)arbiter.RecordMapEnvironmentApplied(2u, false, 0xBB22ull);
+    const auto to_2_new = arbiter.SetVisibleContext(2u);
+    Expect(to_2_new.apply_map_environment && !to_2_new.map_environment_shared_hit,
+           "Different map signature triggers full replay");
+    Expect(arbiter.AppliedMapEnvironmentSignature() == 0xBB22ull, "Applied signature updated");
+
+    // Disabling sharing forces replay even when signatures match.
+    (void)arbiter.RecordMapEnvironmentApplied(1u, false, 0xBB22ull);
+    arbiter.SetMapEnvironmentSharingEnabled(false);
+    const auto to_1_disabled = arbiter.SetVisibleContext(1u);
+    Expect(to_1_disabled.apply_map_environment && !to_1_disabled.map_environment_shared_hit,
+           "Disabling map environment sharing forces replay");
+
+    // Closing the applied context clears the applied signature so the next owner replays cleanly.
+    arbiter.SetMapEnvironmentSharingEnabled(true);
+    arbiter.ResetContext(1u);
+    Expect(arbiter.AppliedMapEnvironmentSignature() == 0u, "ResetContext clears applied signature");
+    const auto to_2_after_close = arbiter.SetVisibleContext(2u);
+    Expect(to_2_after_close.apply_map_environment && !to_2_after_close.map_environment_shared_hit,
+           "Switching after owner close replays cleanly");
+}
+
 }  // namespace
 
 int main() {
@@ -478,11 +519,12 @@ int main() {
     TestUnityRuntimeTuningAndUnloadScheduler();
     TestAnimatorPacingAndWorkerScaling();
     TestSpriteCacheEvictionPolicy();
+    TestSharedMapEnvironmentSignatureSkipping();
 
     if (g_failures > 0) {
         std::cerr << "GlobalRenderArbiter tests FAILED with " << g_failures << " failure(s).\n";
         return 1;
     }
-    std::cout << "PASS: GlobalRenderArbiter tests passed (8 suites).\n";
+    std::cout << "PASS: GlobalRenderArbiter tests passed (9 suites).\n";
     return 0;
 }
