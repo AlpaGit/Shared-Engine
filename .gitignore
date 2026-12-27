@@ -1,0 +1,20 @@
+# Private client compatibility profiles and symbol catalogs stay strictly local.
+/Profiles/Local/
+
+# Standalone binaries can contain private profiles and symbol catalogs.
+/dist/
+*.dll
+*.pdb
+*.dmp
+*.dmp.part
+*.log
+*.log.cab
+/single-window-logs/
+
+# Out-of-source builds stay outside the source tree.
+/build/
+__pycache__/
+*.pyc
+
+# Local FMOD diagnostic output.
+/fmodoutput.wav

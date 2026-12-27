@@ -1,0 +1,53 @@
+name: Single Window CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64-msvc:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+
+      - name: Build portable runtime-only (zero adapters, zero profiles)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build/runtime-only -A x64 `
+            -DBUILD_TESTING=OFF -DSINGLE_WINDOW_BUILD_EXPERIMENTAL_TRIAL_TOOLS=OFF
+          cmake --build build/runtime-only --config Release --parallel
+
+      - name: Build and verify standard suite
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build/standard -A x64 `
+            -DBUILD_TESTING=ON -DSINGLE_WINDOW_BUILD_EXPERIMENTAL_TRIAL_TOOLS=OFF
+          cmake --build build/standard --config Release --parallel
+          ctest --test-dir build/standard -C Release --no-tests=error --output-on-failure --output-junit junit.xml
+          python -B Tools/CI/verify_test_scope.py --junit build/standard/junit.xml build/standard/expected-tests.txt
+
+      - name: Build and verify live-trial suite and 3x endurance
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build/live-trial -A x64 `
+            -DBUILD_TESTING=ON -DSINGLE_WINDOW_BUILD_EXPERIMENTAL_TRIAL_TOOLS=ON
+          cmake --build build/live-trial --config Release --parallel
+          ctest --test-dir build/live-trial -C Release --no-tests=error --output-on-failure --output-junit junit.xml
+          python -B Tools/CI/verify_test_scope.py --junit build/live-trial/junit.xml build/live-trial/expected-tests.txt
+          ctest --test-dir build/live-trial -C Release -L endurance --repeat until-fail:3 --no-tests=error --output-on-failure
