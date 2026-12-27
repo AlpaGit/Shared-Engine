@@ -85,9 +85,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(SINGLE_WINDOW_ROOT / "dist" / "version.dll"))
     parser.add_argument("--skip-client-check", action="store_true",
                         help="Skip live installed-client verification (profile/symbols integrity still checked)")
+    parser.add_argument("--auto-resolve", action="store_true",
+                        help="Run Tools/Profiles/auto_resolve_profile.py before building.")
+    parser.add_argument("--generator", default="",
+                        help="Optional CMake generator (e.g. Ninja when invoked from vcvars64).")
     args = parser.parse_args(argv)
 
     profiles_root = Path(args.profiles_root).resolve()
+    if args.auto_resolve:
+        subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(SINGLE_WINDOW_ROOT / "Tools" / "Profiles" / "auto_resolve_profile.py"),
+                "--profiles-root",
+                str(profiles_root),
+            ],
+            check=True,
+        )
     profile_dir = resolve_profile_dir(profiles_root, args.profile_dir)
     if not args.skip_client_check:
         subprocess.run(
@@ -102,36 +117,41 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     build_dir = Path(args.build_dir).resolve()
-    subprocess.run(
-        [
-            "cmake",
-            "-S",
-            str(SINGLE_WINDOW_ROOT),
-            "-B",
-            str(build_dir),
-            "-A",
-            "x64",
-            "-DBUILD_TESTING=OFF",
-            "-DSINGLE_WINDOW_BUILD_EXPERIMENTAL_TRIAL_TOOLS=ON",
-            "-DSINGLE_WINDOW_EMBED_LOCAL_PROFILE=ON",
-            f"-DSINGLE_WINDOW_EMBED_PROFILE_DIR={profile_dir.as_posix()}",
-        ],
-        check=True,
-    )
-    subprocess.run(
-        [
-            "cmake",
-            "--build",
-            str(build_dir),
-            "--config",
-            "Release",
-            "--target",
-            "single_window_version_proxy",
-        ],
-        check=True,
-    )
+    cmake_cfg = [
+        "cmake",
+        "-S",
+        str(SINGLE_WINDOW_ROOT),
+        "-B",
+        str(build_dir),
+    ]
+    if args.generator:
+        cmake_cfg += ["-G", args.generator, "-DCMAKE_BUILD_TYPE=Release"]
+        if sys.platform == "win32":
+            cmake_cfg += ["-DCMAKE_CXX_COMPILER=cl"]
+    else:
+        cmake_cfg += ["-A", "x64"]
+    cmake_cfg += [
+        "-DBUILD_TESTING=OFF",
+        "-DSINGLE_WINDOW_BUILD_EXPERIMENTAL_TRIAL_TOOLS=ON",
+        "-DSINGLE_WINDOW_EMBED_LOCAL_PROFILE=ON",
+        f"-DSINGLE_WINDOW_EMBED_PROFILE_DIR={profile_dir.as_posix()}",
+    ]
+    subprocess.run(cmake_cfg, check=True)
+    cmake_build = [
+        "cmake",
+        "--build",
+        str(build_dir),
+        "--target",
+        "single_window_version_proxy",
+        "--parallel",
+    ]
+    if not args.generator:
+        cmake_build += ["--config", "Release"]
+    subprocess.run(cmake_build, check=True)
 
     built_dll = build_dir / "Release" / "version.dll"
+    if not built_dll.is_file():
+        built_dll = build_dir / "version.dll"
     if not built_dll.is_file():
         raise RuntimeError(f"Expected built DLL not found: {built_dll}")
 
