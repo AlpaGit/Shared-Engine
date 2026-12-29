@@ -2,18 +2,27 @@
   <img src=".github/mark.svg" width="92" alt="Shared Engine">
 </p>
 
-<h1 align="center">Shared Engine</h1>
-<p align="center"><strong>Un seul processus, une seule fenêtre, jusqu’à huit comptes DOFUS 3.</strong></p>
+<h1 align="center">Shared Engine v2 (Fork autonome)</h1>
+<p align="center"><strong>Un seul processus, une seule fenêtre, jusqu’à huit comptes DOFUS 3, compilable et publiable sans fichiers privés.</strong></p>
 <p align="center">
-  <kbd>Bêta ouverte</kbd> &nbsp; <kbd>Windows x64</kbd> &nbsp; <kbd>C++17</kbd> &nbsp; <kbd>Projet indépendant</kbd>
+  <kbd>Windows x64</kbd> &nbsp; <kbd>C++17</kbd> &nbsp; <kbd>100 % open source</kbd> &nbsp; <kbd>Projet indépendant</kbd>
 </p>
 
-Shared Engine réunit jusqu’à **huit comptes DOFUS 3 dans une seule instance Unity et une seule fenêtre**, avec bascule instantanée entre personnages et interface native intégrée au jeu. Le projet vise à réduire la consommation **RAM, VRAM, CPU et GPU** par rapport au lancement de plusieurs clients indépendants, tout en gardant chaque compte connecté et actif en arrière-plan.
+Shared Engine réunit jusqu’à **huit comptes DOFUS 3 dans une seule instance Unity et une seule fenêtre** (ou plusieurs fenêtres partitionnées via sharding), avec bascule instantanée entre personnages et interface native intégrée au jeu. Le projet vise à réduire la consommation **RAM, VRAM, CPU et GPU** par rapport au lancement de plusieurs clients indépendants, tout en gardant chaque compte connecté et actif en arrière-plan.
 
 > [!WARNING]
 > **Shared Engine est un projet indépendant, sans affiliation avec Ankama. Ankama ne l’approuve pas et ne le soutient pas.**
 > L’extension modifie le fonctionnement du client en mémoire. [Ankama interdit les clients modifiés](https://support.ankama.com/hc/fr/articles/201376953-Reconna%C3%AEtre-le-phishing-et-s-en-prot%C3%A9ger) ; son utilisation se fait à vos risques et peut exposer votre compte à une [sanction](https://support.ankama.com/hc/fr/articles/203883193-Les-diff%C3%A9rents-types-de-sanction).
 > Le logiciel est fourni « en l’état », sans aucune garantie : les auteurs et contributeurs déclinent toute responsabilité en cas de sanction, dysfonctionnement, perte de données ou tout autre dommage lié à son utilisation.
+
+---
+
+## Crédits et historique des branches
+
+Ce dépôt est un fork autonome de **Eternam001/Shared-Engine** (licence MIT), dont le dépôt d’origine n’est plus en ligne. Tout le travail de fond sur l’architecture mono-fenêtre, l’isolation des sessions, l’interface Comptes intégrée et les garde-fous d’architecture provient de la base upstream.
+
+- **Branche `v2` (branche par défaut)** : nouvelle architecture **mono-fenêtre** (onglets, panneau Comptes intégré, widget rapide, résolveur structurel autonome de profils, configuration modulaire `shared-engine.ini`, sharding multi-fenêtres, deferral UI arrière-plan et déduplication d’environnement de map).
+- **Branche `main`** : archive de la génération **v1** (architecture multi-fenêtres D3D12/D3D11 avec migrator embarqué).
 
 ---
 
@@ -34,29 +43,24 @@ La bêta ouverte sert à évaluer la **stabilité** et la **compatibilité** sur
 
 | Plateforme | Disponibilité |
 | :--- | :--- |
-| Windows 10 et 11 · x64 | Seule version proposée en bêta |
-| macOS | Aucune version disponible |
-| Linux | Aucune version disponible |
-
-**Vous utilisez macOS ou Linux, ou souhaitez suivre les mises à jour ?** Rejoignez [le Discord du projet](https://discord.gg/V4t4Xg8Ahz).
+| Windows 10 et 11 (x64) | Pris en charge |
+| macOS | Non pris en charge |
+| Linux | Non pris en charge |
 
 ---
 
 ## Installation (Ankama Launcher)
 
-> [!NOTE]
-> Aucun binaire `version.dll` n’est distribué sur GitHub. Les versions compilées ainsi que les profils de compatibilité associés sont disponibles uniquement sur [le Discord du projet](https://discord.gg/V4t4Xg8Ahz).
-
 1. Fermez complètement toutes les instances de DOFUS 3.
-2. Récupérez `version.dll` sur [le Discord du projet](https://discord.gg/V4t4Xg8Ahz) et placez-la dans le dossier d’installation du jeu :
+2. Téléchargez `version.dll` depuis la dernière [Release GitHub](https://github.com/AlpaGit/Shared-Engine/releases/latest) (ou compilez-la vous-même en local avec `--auto-resolve`, voir ci-dessous) et placez-la dans le dossier d’installation du jeu :
    ```text
    %LOCALAPPDATA%\Ankama\Dofus-dofus3\version.dll
    ```
 3. Lancez vos comptes normalement depuis l’Ankama Launcher (tous d’un coup ou au fil de la session) : ils se regroupent automatiquement dans la même fenêtre.
-4. **Désinstallation** : fermez le jeu puis supprimez `version.dll` (ainsi que `single-window-profiles/` si vous utilisez un profil externe sur disque).
+4. **Désinstallation** : fermez le jeu puis supprimez `version.dll` (ainsi que `single-window-profiles/` et `shared-engine.ini` si vous les utilisez).
 
 > [!TIP]
-> Au démarrage, l’hôte vérifie strictement les empreintes SHA-256 de `GameAssembly.dll` et `global-metadata.dat` avant d’activer quoi que ce soit. En cas de mise à jour du client non reconnue, l’extension se désactive proprement sans altérer le jeu. Un profil local placé dans `single-window-profiles/` a toujours priorité sur un profil embarqué.
+> Au démarrage, l’hôte vérifie strictement les empreintes SHA-256 de `GameAssembly.dll` et `global-metadata.dat` avant d’activer quoi que ce soit. En cas de mise à jour du client non reconnue, l’extension se désactive proprement sans altérer le jeu. Il suffit alors de régénérer le profil localement avec `Tools/Profiles/auto_resolve_profile.py` (un profil placé dans `single-window-profiles/` a toujours priorité sur le profil embarqué dans `version.dll`).
 
 ---
 
@@ -82,8 +86,7 @@ Les frontières sont vérifiées automatiquement à chaque compilation et en CI 
 ## Compilation et tests (développeurs)
 
 > [!NOTE]
-> Le dépôt public compile le **socle portable** et exécute **toutes les suites de tests automatisées hors jeu** sans aucun fichier du client DOFUS.
-> Pour compiler ou déployer une `version.dll` fonctionnelle sur le client réel, les fichiers locaux de profil (`Profiles/Local/<version>/profile.json` et `symbols.json`, exclus de Git) sont requis et disponibles sur [le Discord du projet](https://discord.gg/V4t4Xg8Ahz).
+> Ce fork est entièrement compilable sans fichier privé externe : le socle portable et les tests tournent sans aucun fichier du jeu, et `Tools/Profiles/auto_resolve_profile.py` génère automatiquement `Profiles/Local/<version>/profile.json` et `symbols.json` à partir de votre installation locale de DOFUS 3.
 
 ### Prérequis
 
@@ -116,16 +119,16 @@ cmake --build build/live-trial --config Release --parallel
 ctest --test-dir build/live-trial -C Release --no-tests=error --output-on-failure
 ```
 
-### 4. Validation du profil local et génération de la DLL autonome
+### 4. Résolution automatique du profil et génération de la DLL autonome
 
-Une fois vos fichiers locaux placés dans `Profiles/Local/<version>/` :
+Sur une machine où DOFUS 3 est installé, `build_standalone_dll.py --auto-resolve` reconstruit les fichiers de profil dans `Profiles/Local/<version>/` (exclus de Git), les valide contre le client et produit `dist/version.dll` :
 
 ```powershell
-# Vérifier le profil contre le client DOFUS installé (lecture seule)
-python -B Tools/Profiles/check_installed_client.py --profiles-root Profiles/Local
+# Générer automatiquement profile.json + symbols.json et compiler dist/version.dll
+python -B Tools/Trial/build_standalone_dll.py --auto-resolve --build-dir build/standalone
 
-# Compiler une DLL autonome dist/version.dll embarquant le profil validé
-python -B Tools/Trial/build_standalone_dll.py --build-dir build/standalone
+# Ou vérifier un profil existant contre le client DOFUS installé (lecture seule)
+python -B Tools/Profiles/check_installed_client.py --profiles-root Profiles/Local
 
 # Ou déployer DLL + profils externes ensemble et vérifier les empreintes
 python -B Tools/Trial/stage_single_window_host.py install --build-dir build/live-trial --build-config Release
@@ -158,7 +161,7 @@ python -B Tools/Trial/build_standalone_dll.py --auto-resolve --generator Ninja -
 
 ## Partager un retour
 
-Un retour confirmant une session stable de plusieurs heures aide autant qu’un rapport de bug reproductible. Dans une issue GitHub ou sur Discord, précisez :
+Un retour confirmant une session stable de plusieurs heures aide autant qu’un rapport de bug reproductible. Dans une [issue GitHub](https://github.com/AlpaGit/Shared-Engine/issues), précisez :
 
 - Les versions de **Windows**, de **DOFUS** et de **Shared Engine**.
 - Votre configuration (**CPU**, **GPU**, **RAM**, nombre d’écrans).
